@@ -1,0 +1,63 @@
+/* ==========================================================================
+   设计令牌 — 来源：ui-ux-pro-max 设计系统（Flat Design / Teal / 4.5:1 对比度）
+   说明：主色取技能推荐的 #0D9488，因白字对比度仅 3.76:1 未达 WCAG AA 4.5:1，
+        故调深一档为 #0F766E（白字约 5.5:1），其余令牌按技能配色映射。
+   ========================================================================== */
+
+/* 主色（Teal） */
+$primary: #0f766e;
+$primary-strong: #115e59;
+$primary-light: #ccfbf1;
+$primary-lighter: #f0fdfa;
+
+/* 强调色（Orange，用于关键 CTA 点缀，不滥用） */
+$accent: #ea580c;
+$accent-light: #ffedd5;
+
+/* 语义色 */
+$success: #059669;
+$success-light: #d1fae5;
+$warning: #d97706;
+$warning-light: #fef3c7;
+$danger: #dc2626;
+$danger-light: #fee2e2;
+
+/* 文字 */
+$text-main: #134e4a;
+$text-secondary: #475569;
+$text-muted: #64748b;
+$text-inverse: #ffffff;
+
+/* 背景与描边 */
+$bg-page: #f0fdfa;
+$bg-card: #ffffff;
+$bg-muted: #e8f1f4;
+$border: #d7e5e4;
+$border-light: #edf2f2;
+
+/* 圆角 */
+$radius: 16rpx;
+$radius-sm: 8rpx;
+$radius-md: 16rpx;
+$radius-lg: 24rpx;
+$radius-pill: 999rpx;
+
+/* 阴影（扁平风格：极轻层次，不用重投影） */
+$shadow-card: 0 1rpx 2rpx rgba(19, 78, 74, 0.04), 0 6rpx 16rpx rgba(19, 78, 74, 0.05);
+
+/* 字体栈：优先 Plus Jakarta Sans（技能推荐），中文回落系统黑体 */
+$font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "PingFang SC",
+  "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+
+/* 字号（基准 32rpx≈16px，行高 1.5） */
+$fs-caption: 22rpx;
+$fs-small: 24rpx;
+$fs-body-sm: 26rpx;
+$fs-body: 28rpx;
+$fs-title: 32rpx;
+$fs-h2: 36rpx;
+$fs-h1: 40rpx;
+$fs-display: 52rpx;
+
+/* 触控：iOS 44pt ≈ 88rpx */
+$touch-min: 88rpx;

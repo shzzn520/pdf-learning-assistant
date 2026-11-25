@@ -1,0 +1,56 @@
+{
+  "pages": [
+    { "path": "pages/login/index", "style": { "navigationBarTitleText": "登录", "navigationBarBackgroundColor": "#0F766E", "navigationBarTextStyle": "white" } },
+    { "path": "pages/index/index", "style": { "navigationBarTitleText": "学习首页", "enablePullDownRefresh": true } },
+    { "path": "pages/course/detail", "style": { "navigationBarTitleText": "课程详情" } },
+    { "path": "pages/document/detail", "style": { "navigationBarTitleText": "文档详情" } },
+    { "path": "pages/practice/index", "style": { "navigationBarTitleText": "智能练习" } },
+    { "path": "pages/mistakes/index", "style": { "navigationBarTitleText": "错题本" } },
+    { "path": "pages/review/index", "style": { "navigationBarTitleText": "今日复习" } },
+    { "path": "pages/profile/index", "style": { "navigationBarTitleText": "个人中心" } }
+  ],
+  "globalStyle": {
+    "navigationBarBackgroundColor": "#0F766E",
+    "navigationBarTextStyle": "white",
+    "backgroundColor": "#F0FDFA",
+    "backgroundTextStyle": "light"
+  },
+  "tabBar": {
+    "color": "#94A3B8",
+    "selectedColor": "#0F766E",
+    "backgroundColor": "#FFFFFF",
+    "borderStyle": "white",
+    "list": [
+      {
+        "pagePath": "pages/index/index",
+        "text": "首页",
+        "iconPath": "static/tabbar/home.png",
+        "selectedIconPath": "static/tabbar/home-active.png"
+      },
+      {
+        "pagePath": "pages/review/index",
+        "text": "复习",
+        "iconPath": "static/tabbar/review.png",
+        "selectedIconPath": "static/tabbar/review-active.png"
+      },
+      {
+        "pagePath": "pages/mistakes/index",
+        "text": "错题",
+        "iconPath": "static/tabbar/mistakes.png",
+        "selectedIconPath": "static/tabbar/mistakes-active.png"
+      },
+      {
+        "pagePath": "pages/profile/index",
+        "text": "我的",
+        "iconPath": "static/tabbar/profile.png",
+        "selectedIconPath": "static/tabbar/profile-active.png"
+      }
+    ]
+  },
+  "easycom": {
+    "autoscan": true,
+    "custom": {
+      "^wd-(.*)": "wot-design-uni/components/wd-$1/wd-$1.vue"
+    }
+  }
+}

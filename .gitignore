@@ -1,3 +1,12 @@
+# 本项目本地运行产物（AGENTS：不提交本地数据库文件、密钥、上传文件）
+backend/demo.db
+backend/uploads/
+backend/uploads_test/
+backend/uploads_demo/
+frontend/unpackage/
+frontend/dist/
+frontend/node_modules/
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]
