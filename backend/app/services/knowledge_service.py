@@ -1,28 +1,51 @@
-"""知识点落库：PDF 分段 → AI 生成 → 校验 → 写库（含页码范围、摘要）。"""
-from ..models import KnowledgePoint
-from ..services import ai_service, pdf_service
+"""知识点服务：列表、收藏、提问。"""
+
+from ..errors import BizError, ErrorCode
+from ..extensions import db
+from ..models import Favorite, KnowledgePoint
+from . import ai_service
+from .document_service import get_owned_document
 
 
-def build_knowledge_from_pdf(document) -> list[KnowledgePoint]:
-    """同步执行 PDF 解析与知识点生成（MVP 同步，后续可切 Celery）。"""
-    pages = pdf_service.extract_pages(document.file_path)
-    if not pdf_service.has_extractable_text(pages):
-        raise pdf_service.PdfParseError("未提取到可识别文字，疑似扫描件；首版仅支持文字型 PDF")
-    chunks = pdf_service.split_into_chunks(pages)
-    if not chunks:
-        raise pdf_service.PdfParseError("PDF 未解析出可用文本分段")
+def get_owned_knowledge(kp_id: int, user_id: int) -> KnowledgePoint:
+    """取知识点并沿 document → course 校验归属。"""
+    kp = db.session.get(KnowledgePoint, kp_id)
+    if kp is None:
+        raise BizError(ErrorCode.KNOWLEDGE_NOT_FOUND, "知识点不存在", 404)
+    get_owned_document(kp.document_id, user_id)
+    return kp
 
-    generated = ai_service.generate_knowledge(chunks)
-    result = []
-    for item in generated:
-        kp = KnowledgePoint(
-            document_id=document.id,
-            title=item.title,
-            content=item.content,
-            summary=item.summary,
-            page_start=item.page_start if item.page_start is not None else chunks[0]["page_start"],
-            page_end=item.page_end if item.page_end is not None else chunks[0]["page_end"],
-            section_title=item.section_title,
+
+def list_by_document(document_id: int, user_id: int) -> list:
+    """按文档列出知识点，标注收藏状态。"""
+    doc = get_owned_document(document_id, user_id)
+    favorites = set(db.session.execute(
+        db.select(Favorite.knowledge_point_id).where(Favorite.user_id == user_id)
+    ).scalars().all())
+    return [kp.to_dict(favorited=kp.id in favorites) for kp in doc.knowledge_points]
+
+
+def toggle_favorite(kp_id: int, user_id: int) -> dict:
+    """收藏/取消收藏：已收藏则取消，未收藏则新增。"""
+    kp = get_owned_knowledge(kp_id, user_id)
+    fav = db.session.execute(
+        db.select(Favorite).where(
+            Favorite.user_id == user_id, Favorite.knowledge_point_id == kp.id
         )
-        result.append(kp)
-    return result
+    ).scalar_one_or_none()
+
+    if fav is None:
+        db.session.add(Favorite(user_id=user_id, knowledge_point_id=kp.id))
+        favorited = True
+    else:
+        db.session.delete(fav)
+        favorited = False
+    db.session.commit()
+    return {"knowledge_point_id": kp.id, "favorited": favorited}
+
+
+def ask(kp_id: int, user_id: int, question: str) -> dict:
+    """针对知识点提问，返回回答与页码来源（AC-10）。"""
+    kp = get_owned_knowledge(kp_id, user_id)
+    answer, sources = ai_service.answer_question(kp, question)
+    return {"answer": answer, "sources": sources}

@@ -1,207 +1,417 @@
-"""AI 生成服务（TechDesign 2/6，PRD 9，AGENTS 4）。
+"""模型服务：OpenAI 兼容 REST + 本地 Mock。
 
-- 走 OpenAI-compatible REST API，密钥只在服务端读取环境变量。
-- 提示词限定 JSON Schema；输出用 Pydantic 校验；格式错误/空内容自动重试。
-- AI_MOCK=1 或未提供 key 时使用确定性 Mock，保证端到端可演示与 pytest 可测。
+三条铁律：
+1. 模型输出先校验再入库（AGENTS 工作原则 4），格式不符直接抛 1009；
+2. Mock 模式可独立跑通全流程，答辩现场断网也能演示；
+3. 密钥只从环境变量读取，永不下发前端。
 """
+
 import json
 import re
-from typing import Any
+import urllib.error
+import urllib.request
+from typing import Dict, List, Tuple
 
-from ..errors import ERR_AI, ApiError
-from ..schemas import AIGeneratedKnowledge, AIGeneratedQuestion
+from flask import current_app
 
-MAX_RETRY = 2
+from ..errors import BizError, ErrorCode
 
+_SENTENCE_RE = re.compile(r"[。！？!?\n]+")
 
-def _extract_json(text: str) -> Any:
-    """从可能带 ```json 包裹的输出中提取 JSON。"""
-    if not text or not text.strip():
-        raise ValueError("AI 返回空内容")
-    cleaned = text.strip()
-    fenced = re.search(r"```(?:json)?\s*(.+?)\s*```", cleaned, re.S)
-    if fenced:
-        cleaned = fenced.group(1)
-    start, end = cleaned.find("["), cleaned.rfind("]")
-    if start == -1 or end == -1:
-        start, end = cleaned.find("{"), cleaned.rfind("}")
-    if start == -1 or end == -1:
-        raise ValueError("AI 输出中未找到 JSON 结构")
-    return json.loads(cleaned[start:end + 1])
+# 单选用固定干扰项，保证每题都有 4 个可选项
+_DISTRACTIONS = [
+    "与本文档主题无关，文中并未提及",
+    "是本知识点的反例，不应作为结论记忆",
+    "仅适用于其他章节，本文档未给出依据",
+    "属于考试技巧而非文档内容",
+]
 
 
-def _call_model(messages: list[dict]) -> str:
-    """调用 OpenAI-compatible /chat/completions；返回 content 文本。"""
-    from flask import current_app
-    import urllib.request
+# --------------------------------------------------------------------------- #
+# 文本工具
+# --------------------------------------------------------------------------- #
 
-    base = current_app.config["AI_API_BASE"].rstrip("/")
-    key = current_app.config["AI_API_KEY"]
-    if not key:
-        raise ApiError(ERR_AI, "服务端未配置 AI_API_KEY", 500)
+def normalize_text(text: str) -> str:
+    """压缩空白，去掉 PDF 常见的软换行与多余空格。"""
+    text = (text or "").replace("\r", " ").replace("\u3000", " ")
+    text = re.sub(r"-\n(?=[a-z])", "", text)      # 英文断词还原
+    text = re.sub(r"[ \t]+", " ", text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip()
+
+
+def split_sentences(text: str) -> List[str]:
+    """按中英文句末标点切句，过滤过短碎片。"""
+    parts = [p.strip() for p in _SENTENCE_RE.split(text or "")]
+    return [p for p in parts if len(p) >= 8]
+
+
+def chunk_text(text: str, size: int) -> List[str]:
+    """按字符数切片，优先在句末断开，避免把一句话切成两半。"""
+    text = normalize_text(text)
+    if not text:
+        return []
+    if len(text) <= size:
+        return [text]
+
+    chunks, buffer = [], ""
+    for sentence in split_sentences(text):
+        if len(buffer) + len(sentence) + 1 <= size:
+            buffer = f"{buffer}{sentence}。" if buffer else f"{sentence}。"
+        else:
+            if buffer:
+                chunks.append(buffer)
+            # 单句超长时按硬长度切分
+            while len(sentence) > size:
+                chunks.append(sentence[:size])
+                sentence = sentence[size:]
+            buffer = f"{sentence}。" if sentence else ""
+    if buffer:
+        chunks.append(buffer)
+    return chunks
+
+
+def make_title(text: str, limit: int = 24) -> str:
+    """用首句前 N 个字符作标题。"""
+    first = (split_sentences(text) or [text])[0]
+    first = first.strip("，,、；;:： ")
+    return first[:limit] or "未命名知识点"
+
+
+def make_summary(text: str, limit: int = 80) -> str:
+    """摘要：取前 limit 个字符，保证句子完整。"""
+    clean = normalize_text(text)
+    if len(clean) <= limit:
+        return clean
+    cut = clean[:limit]
+    return cut.rstrip("，,、；; ") + "…"
+
+
+# --------------------------------------------------------------------------- #
+# 知识点抽取
+# --------------------------------------------------------------------------- #
+
+def extract_knowledge(pages: List[str]) -> List[Dict]:
+    """按页文本抽取知识点：mock 走本地切分，openai 走模型。"""
+    if current_app.config.get("AI_MODE") == "openai":
+        return _remote_extract_knowledge(pages)
+    return _mock_extract_knowledge(pages)
+
+
+def _mock_extract_knowledge(pages: List[str]) -> List[Dict]:
+    """本地切分：每 CHUNK_SIZE 字一个知识点，页码取所在页。"""
+    size = int(current_app.config.get("CHUNK_SIZE", 600))
+    items: List[Dict] = []
+    for page_no, raw in enumerate(pages, start=1):
+        for chunk in chunk_text(raw, size):
+            if len(chunk) < 20:
+                continue
+            items.append({
+                "title": make_title(chunk),
+                "content": chunk,
+                "summary": make_summary(chunk),
+                "page_start": page_no,
+                "page_end": page_no,
+                "section_title": f"第 {page_no} 页",
+            })
+    return items[:30]   # 单文档最多 30 个知识点，避免解析过长
+
+
+def _remote_extract_knowledge(pages: List[str]) -> List[Dict]:
+    """调用模型抽取知识点，要求返回 JSON 数组。"""
+    numbered = "\n".join(f"[第{i}页] {normalize_text(p)[:2000]}"
+                         for i, p in enumerate(pages, start=1) if normalize_text(p))
+    if not numbered:
+        return []
+
+    prompt = (
+        "你是课程内容分析助手。请从下面的 PDF 文本中抽取知识点，"
+        "输出严格的 JSON 数组，不要任何解释文字。每项字段：\n"
+        "title(不超过24字), content(原文要点), summary(不超过80字), "
+        "page_start(整数), page_end(整数), section_title。\n"
+        "页码范围必须来自文本标注的页码。\n\n"
+        f"{numbered[:12000]}"
+    )
+    raw = _chat([{"role": "user", "content": prompt}])
+    data = _loads_json(raw)
+    if not isinstance(data, list) or not data:
+        raise BizError(ErrorCode.AI_FAILED, "模型未返回有效知识点，请重试", 502)
+
+    items = []
+    for row in data[:30]:
+        if not isinstance(row, dict) or not row.get("content"):
+            continue
+        items.append({
+            "title": str(row.get("title") or make_title(row["content"]))[:255],
+            "content": str(row["content"]),
+            "summary": str(row.get("summary") or make_summary(row["content"])),
+            "page_start": _to_int(row.get("page_start"), 1),
+            "page_end": _to_int(row.get("page_end"), 1),
+            "section_title": str(row.get("section_title") or "")[:255] or None,
+        })
+    if not items:
+        raise BizError(ErrorCode.AI_FAILED, "模型返回的知识点为空", 502)
+    return items
+
+
+# --------------------------------------------------------------------------- #
+# 题目生成
+# --------------------------------------------------------------------------- #
+
+def generate_questions(kp, count: int, difficulty: str, types: List[str]) -> List[Dict]:
+    """按题型轮转生成 count 道题，返回已校验的题目字典列表。"""
+    if current_app.config.get("AI_MODE") == "openai":
+        rows = _remote_generate_questions(kp, count, difficulty, types)
+    else:
+        rows = _mock_generate_questions(kp, count, difficulty, types)
+    return _validate_questions(rows, types)
+
+
+def _mock_generate_questions(kp, count: int, difficulty: str, types: List[str]) -> List[Dict]:
+    """本地生成：基于知识点原文句子构造题目，答案确定性可复算。"""
+    sentences = split_sentences(kp.content) or [normalize_text(kp.content) or kp.title]
+    page_hint = f"（见第 {kp.page_start}-{kp.page_end} 页）"
+
+    rows: List[Dict] = []
+    for i in range(count):
+        qtype = types[i % len(types)]
+        sentence = sentences[i % len(sentences)]
+
+        if qtype == "single":
+            rows.append(_build_single(kp, sentence, i, difficulty, page_hint))
+        elif qtype == "multiple":
+            rows.append(_build_multiple(kp, sentence, i, difficulty, page_hint))
+        elif qtype == "boolean":
+            rows.append({
+                "question_type": "boolean",
+                "difficulty": difficulty,
+                "question_text": f"判断：《{kp.title}》中提出「{sentence[:40]}」。",
+                "options": ["正确", "错误"],
+                "answer_text": "正确",
+                "explanation": f"该表述来自原文。{page_hint}",
+            })
+        else:  # fill
+            rows.append(_build_fill(kp, sentence, difficulty, page_hint))
+    return rows
+
+
+def _build_single(kp, sentence: str, index: int, difficulty: str, page_hint: str) -> Dict:
+    """单选题：正确项轮转位置，避免答案永远为 A。"""
+    correct = f"{sentence[:40]}"
+    distractors = _DISTRACTIONS[:3]
+    correct_idx = index % 4
+    options = distractors[:correct_idx] + [correct] + distractors[correct_idx:]
+    letter = "ABCD"[correct_idx]
+    return {
+        "question_type": "single",
+        "difficulty": difficulty,
+        "question_text": f"关于「{kp.title}」，下列哪项与原文一致？",
+        "options": options,
+        "answer_text": letter,
+        "explanation": f"正确项为 {letter}：{correct}。{page_hint}",
+    }
+
+
+def _build_multiple(kp, sentence: str, index: int, difficulty: str, page_hint: str) -> Dict:
+    """多选题：两个正确项 + 两个干扰项，答案存字母组合。"""
+    correct_a = f"{sentence[:36]}"
+    correct_b = f"本知识点页码范围为第 {kp.page_start} 至 {kp.page_end} 页"
+    options = [correct_a, _DISTRACTIONS[0], correct_b, _DISTRACTIONS[1]]
+    return {
+        "question_type": "multiple",
+        "difficulty": difficulty,
+        "question_text": f"关于「{kp.title}」，下列哪些说法正确？（多选）",
+        "options": options,
+        "answer_text": "A,C",
+        "explanation": f"正确项为 A、C。{page_hint}",
+    }
+
+
+def _build_fill(kp, sentence: str, difficulty: str, page_hint: str) -> Dict:
+    """填空题：用知识点标题作答案，原文中标题被挖空。"""
+    answer = kp.title[:24]
+    stem = f"请补全：____ 是本知识点的核心概念，原文表述为「{sentence[:40]}」。"
+    return {
+        "question_type": "fill",
+        "difficulty": difficulty,
+        "question_text": stem,
+        "options": [],
+        "answer_text": answer,
+        "explanation": f"答案即知识点标题。{page_hint}",
+    }
+
+
+def _remote_generate_questions(kp, count: int, difficulty: str, types: List[str]) -> List[Dict]:
+    """真实模型出题：限定 JSON 数组，失败重试一次。"""
+    prompt = (
+        f"请基于下面的知识点生成 {count} 道题，题型只能从 {types} 中选取，"
+        f"难度为 {difficulty}。只输出 JSON 数组，每项字段："
+        "question_type(single|multiple|boolean|fill), difficulty(easy|medium|hard), "
+        "question_text, options(字符串数组，填空题为空数组), answer_text, explanation。"
+        "单选题 answer_text 用选项字母（如 A），多选题用字母逗号分隔（如 A,C），"
+        "判断题 answer_text 为 正确 或 错误。\n\n"
+        f"标题：{kp.title}\n页码范围：{kp.page_start}-{kp.page_end}\n内容：{kp.content[:3000]}"
+    )
+    raw = _chat([{"role": "user", "content": prompt}])
+    data = _loads_json(raw)
+    if isinstance(data, dict):
+        data = data.get("questions") or data.get("data") or []
+    if not isinstance(data, list) or not data:
+        raise BizError(ErrorCode.AI_FAILED, "模型未返回有效题目，请重试", 502)
+    return data
+
+
+def _validate_questions(rows: List[Dict], types: List[str]) -> List[Dict]:
+    """逐题校验：题型、选项、答案必须自洽，否则整批失败。"""
+    valid: List[Dict] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        qtype = str(row.get("question_type") or "").strip()
+        if qtype not in ("single", "multiple", "boolean", "fill"):
+            raise BizError(ErrorCode.AI_FAILED, f"模型返回了非法题型：{qtype}", 502)
+        if types and qtype not in types:
+            continue
+
+        text = str(row.get("question_text") or "").strip()
+        answer = str(row.get("answer_text") or "").strip()
+        options = row.get("options") or []
+        if not text or not answer:
+            raise BizError(ErrorCode.AI_FAILED, "模型返回的题目缺少题干或答案", 502)
+        if not isinstance(options, list):
+            raise BizError(ErrorCode.AI_FAILED, "选项格式不合法", 502)
+        options = [str(o) for o in options]
+
+        if qtype in ("single", "multiple"):
+            if len(options) < 2:
+                raise BizError(ErrorCode.AI_FAILED, "选择题选项不足", 502)
+            letters = _answer_letters(answer, options)
+            if not letters:
+                raise BizError(ErrorCode.AI_FAILED, "选择答案无法匹配任一选项", 502)
+            if qtype == "single" and len(letters) != 1:
+                raise BizError(ErrorCode.AI_FAILED, "单选题答案必须唯一", 502)
+            answer = ",".join(letters)
+        elif qtype == "boolean":
+            options = options or ["正确", "错误"]
+            if answer not in ("正确", "错误", "true", "false", "True", "False"):
+                raise BizError(ErrorCode.AI_FAILED, "判断题答案必须为正确或错误", 502)
+
+        valid.append({
+            "question_type": qtype,
+            "difficulty": str(row.get("difficulty") or "medium"),
+            "question_text": text,
+            "options": options,
+            "answer_text": answer,
+            "explanation": str(row.get("explanation") or ""),
+        })
+
+    if not valid:
+        raise BizError(ErrorCode.AI_FAILED, "未生成有效题目", 502)
+    return valid
+
+
+def _answer_letters(answer: str, options: List[str]) -> List[str]:
+    """把答案统一成字母集合：支持 "A"、"A,C"、以及选项原文。"""
+    letters = []
+    for token in re.split(r"[,，\s]+", answer.strip()):
+        if not token:
+            continue
+        if len(token) == 1 and token.upper() in "ABCDEFGH":
+            letters.append(token.upper())
+        elif token in options:
+            letters.append("ABCDEFGH"[options.index(token)])
+    return sorted(set(letters), key="ABCDEFGH".index)
+
+
+# --------------------------------------------------------------------------- #
+# 知识点问答
+# --------------------------------------------------------------------------- #
+
+def answer_question(kp, question: str) -> Tuple[str, List[Dict]]:
+    """返回 (回答, 来源页码列表)。来源必填，满足 AC-10。"""
+    sources = [{"page_start": kp.page_start, "page_end": kp.page_end}]
+    if current_app.config.get("AI_MODE") != "openai":
+        body = kp.summary or make_summary(kp.content, 120)
+        answer = (
+            f"根据第 {kp.page_start}-{kp.page_end} 页的内容：{body}\n"
+            f"（针对「{question}」，可结合原文「{normalize_text(kp.content)[:80]}」理解。）"
+        )
+        return answer, sources
+
+    prompt = (
+        "你是学习助手。仅依据给定资料回答问题，不要编造。"
+        "如果资料不足以回答，请明确说明。\n\n"
+        f"资料（第{kp.page_start}-{kp.page_end}页）：{kp.content[:3000]}\n\n"
+        f"问题：{question}"
+    )
+    return _chat([{"role": "user", "content": prompt}]), sources
+
+
+# --------------------------------------------------------------------------- #
+# HTTP 与 JSON 工具
+# --------------------------------------------------------------------------- #
+
+def _chat(messages: List[Dict]) -> str:
+    """调用 OpenAI 兼容 /chat/completions，失败抛 1009。"""
+    cfg = current_app.config
+    api_key = cfg.get("AI_API_KEY") or ""
+    if not api_key:
+        raise BizError(ErrorCode.AI_FAILED, "未配置模型密钥，请检查服务端环境变量", 500)
+
     payload = json.dumps({
-        "model": current_app.config["AI_MODEL"],
+        "model": cfg.get("AI_MODEL"),
         "messages": messages,
-        "temperature": 0.3,
-        "response_format": {"type": "json_object"},
+        "temperature": 0.2,
     }).encode("utf-8")
+
     req = urllib.request.Request(
-        f"{base}/chat/completions",
+        f"{cfg.get('AI_BASE_URL').rstrip('/')}/chat/completions",
         data=payload,
-        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {api_key}",
+        },
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=current_app.config["AI_TIMEOUT"]) as resp:
+        with urllib.request.urlopen(req, timeout=cfg.get("AI_TIMEOUT", 60)) as resp:
             body = json.loads(resp.read().decode("utf-8"))
-        return body["choices"][0]["message"]["content"]
+    except urllib.error.HTTPError as exc:
+        raise BizError(ErrorCode.AI_FAILED, f"模型服务返回 {exc.code}，请稍后重试", 502) from exc
     except Exception as exc:
-        raise ApiError(ERR_AI, f"AI 服务调用失败：{type(exc).__name__}", 502) from exc
+        raise BizError(ErrorCode.AI_FAILED, "模型服务连接失败，请检查网络", 502) from exc
+
+    try:
+        content = body["choices"][0]["message"]["content"]
+    except (KeyError, IndexError, TypeError) as exc:
+        raise BizError(ErrorCode.AI_FAILED, "模型响应结构异常", 502) from exc
+
+    content = (content or "").strip()
+    if not content:
+        raise BizError(ErrorCode.AI_FAILED, "模型返回内容为空", 502)
+    return content
 
 
-def _use_mock() -> bool:
-    from flask import current_app
-    return bool(current_app.config.get("AI_MOCK")) or not current_app.config.get("AI_API_KEY")
+def _loads_json(raw: str):
+    """宽松解析模型输出：兼容 ```json 围栏与前后多余文字。"""
+    text = (raw or "").strip()
+    text = re.sub(r"^```(?:json)?", "", text).strip()
+    text = re.sub(r"```$", "", text).strip()
+    start, end = text.find("["), text.rfind("]")
+    if start >= 0 and end > start:
+        text = text[start:end + 1]
+    else:
+        start, end = text.find("{"), text.rfind("}")
+        if start >= 0 and end > start:
+            text = text[start:end + 1]
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise BizError(ErrorCode.AI_FAILED, "模型输出不是合法 JSON，请重试", 502) from exc
 
 
-def generate_summary(text: str, title_hint: str = "") -> str:
-    """生成文档/知识点摘要。"""
-    if _use_mock():
-        body = re.sub(r"\s+", " ", text).strip()
-        return (body[:120] + "…") if len(body) > 120 else (body or title_hint or "暂无摘要")
-    prompt = (
-        "你是学习资料整理助手。请用中文为以下内容生成一段不超过120字的摘要，"
-        "只输出 JSON：{\"summary\": \"...\"}。\n\n" + text[:6000]
-    )
-    for _ in range(MAX_RETRY):
-        try:
-            data = _extract_json(_call_model([{"role": "user", "content": prompt}]))
-            summary = str(data["summary"]).strip()
-            if summary:
-                return summary
-        except (ValueError, KeyError, TypeError, ApiError):
-            continue
-    raise ApiError(ERR_AI, "AI 摘要生成失败（格式错误或空内容）", 502)
-
-
-def generate_knowledge(chunks: list[dict]) -> list[AIGeneratedKnowledge]:
-    """把分段文本生成知识点列表；输出经 Pydantic 校验。"""
-    if _use_mock():
-        result = []
-        for i, chunk in enumerate(chunks[:50], start=1):
-            body = re.sub(r"\s+", " ", chunk["text"]).strip()
-            result.append(AIGeneratedKnowledge(
-                title=chunk.get("section_title") or f"知识点 {i}",
-                content=body[:1500],
-                summary=(body[:100] + "…") if len(body) > 100 else body,
-                page_start=chunk["page_start"],
-                page_end=chunk["page_end"],
-                section_title=chunk.get("section_title"),
-            ))
-        return result
-
-    prompt = (
-        "从教材文本中提取知识点。只输出 JSON 数组，每个元素字段："
-        "title,content,summary,page_start,page_end,section_title。"
-        "page_start/page_end 必须与输入页码一致，不得编造。\n\n"
-        + json.dumps(chunks[:20], ensure_ascii=False)[:12000]
-    )
-    for _ in range(MAX_RETRY):
-        try:
-            raw = _extract_json(_call_model([{"role": "user", "content": prompt}]))
-            items = [AIGeneratedKnowledge.model_validate(x) for x in raw]
-            if items:
-                return items
-        except (ValueError, KeyError, TypeError, ApiError, Exception):
-            # Pydantic ValidationError 亦归入重试
-            continue
-    raise ApiError(ERR_AI, "AI 知识点生成失败（格式错误或空内容）", 502)
-
-
-def generate_questions(
-    knowledge: dict,
-    count: int,
-    difficulty: str,
-    types: list[str],
-) -> list[AIGeneratedQuestion]:
-    """按知识点生成题目；严格校验题型/选项/答案/解析与页码。"""
-    if _use_mock():
-        return [_mock_question(knowledge, i, t, difficulty) for i, t in enumerate(_spread_types(types, count), start=1)]
-
-    schema_hint = (
-        "只输出 JSON 数组，每个元素严格为："
-        '{"question_type":"single|multiple|boolean|fill","difficulty":"easy|medium|hard",'
-        '"question_text":"题干","options":["A...","B..."],"answer_text":"答案",'
-        '"explanation":"解析","page_start":1,"page_end":2}。'
-        "单选题答案必须是 options 中的一项；多选题 answer_text 用逗号分隔的选项字母；"
-        "判断题 answer_text 为 true 或 false；填空题 answer_text 为参考答案；"
-        "options 对判断题/填空题可为 null。page 必须与给定知识点一致，不得编造。"
-    )
-    prompt = (
-        schema_hint + "\n知识点：" + json.dumps(knowledge, ensure_ascii=False)[:4000]
-        + f"\n请生成 {count} 道题，难度 {difficulty}，题型限定 {types}。"
-    )
-    for _ in range(MAX_RETRY):
-        try:
-            raw = _extract_json(_call_model([{"role": "user", "content": prompt}]))
-            items = [AIGeneratedQuestion.model_validate(x) for x in raw][:count]
-            items = [q for q in items if q.question_type in types]
-            if items:
-                return items
-        except Exception:
-            continue
-    raise ApiError(ERR_AI, "AI 出题失败（格式错误或空内容）", 502)
-
-
-def answer_question(question: str, context: str, sources: list[dict]) -> dict:
-    """知识点/全文提问；返回答案与页码来源。"""
-    if _use_mock():
-        brief = re.sub(r"\s+", " ", context).strip()[:160] or "该知识点"
-        return {"answer": f"根据资料：{brief}。（针对问题：{question}）", "sources": sources[:5]}
-
-    prompt = (
-        "你是学习助教，仅依据给定资料回答问题，尽量引用页码。"
-        "只输出 JSON：{\"answer\":\"...\",\"sources\":[{\"page_start\":1,\"page_end\":2}]}。"
-        f"\n资料：{context[:6000]}\n问题：{question}"
-    )
-    for _ in range(MAX_RETRY):
-        try:
-            data = _extract_json(_call_model([{"role": "user", "content": prompt}]))
-            answer = str(data["answer"]).strip()
-            if answer:
-                src = data.get("sources") or sources[:5]
-                cleaned = []
-                for s in src:
-                    ps, pe = int(s.get("page_start", 0)), int(s.get("page_end", 0))
-                    if ps > 0:
-                        cleaned.append({"page_start": ps, "page_end": pe or ps})
-                return {"answer": answer, "sources": cleaned}
-        except Exception:
-            continue
-    raise ApiError(ERR_AI, "AI 问答失败（格式错误或空内容）", 502)
-
-
-def _spread_types(types: list[str], count: int) -> list[str]:
-    return [types[i % len(types)] for i in range(count)]
-
-
-def _mock_question(knowledge: dict, idx: int, qtype: str, difficulty: str) -> AIGeneratedQuestion:
-    title = knowledge.get("title") or "该知识点"
-    ps, pe = knowledge.get("page_start"), knowledge.get("page_end")
-    base = {"difficulty": difficulty, "explanation": f"依据资料《{title}》第 {ps}-{pe} 页。",
-            "page_start": ps, "page_end": pe}
-    if qtype == "single":
-        return AIGeneratedQuestion(
-            question_type="single", question_text=f"关于「{title}」，以下哪项正确？（题 {idx}）",
-            options=["选项 A 正确", "选项 B", "选项 C", "选项 D"], answer_text="选项 A 正确", **base)
-    if qtype == "multiple":
-        return AIGeneratedQuestion(
-            question_type="multiple", question_text=f"关于「{title}」，哪些说法正确？（题 {idx}）",
-            options=["A 正确", "B 正确", "C 错误", "D 错误"], answer_text="A 正确,B 正确", **base)
-    if qtype == "boolean":
-        return AIGeneratedQuestion(
-            question_type="boolean", question_text=f"「{title}」出自资料第 {ps} 页。（题 {idx}）",
-            options=None, answer_text="true", **base)
-    return AIGeneratedQuestion(
-        question_type="fill", question_text=f"请填写与「{title}」相关的关键词。（题 {idx}）",
-        options=None, answer_text=title, **base)
+def _to_int(value, default: int) -> int:
+    try:
+        return max(1, int(value))
+    except (TypeError, ValueError):
+        return default

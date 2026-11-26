@@ -1,54 +1,52 @@
-"""认证：JWT 签发与解析（TechDesign 9：JWT Bearer）。"""
-from datetime import datetime, timedelta, timezone
-from functools import wraps
+"""认证服务：测试登录与微信登录（MVP 占位）。"""
 
-import jwt
-from flask import current_app, g, request
+import hashlib
 
-from ..errors import ERR_AUTH, ApiError
 from ..extensions import db
+from ..models import User
+from ..security import create_token
 
 
-def issue_token(user_id: int) -> str:
-    now = datetime.now(timezone.utc)
-    payload = {"uid": user_id, "exp": now + timedelta(days=30), "iat": now}
-    return jwt.encode(payload, current_app.config["JWT_SECRET_KEY"], algorithm="HS256")
+def _issue(user: User) -> dict:
+    """签发 token 并返回用户信息。"""
+    return {"token": create_token(user.id), "user": user.to_dict()}
 
 
-def _load_user(user_id: int):
-    from ..models import User  # 延迟导入，避免与 models 的初始化顺序耦合
+def test_login(nickname: str) -> dict:
+    """测试登录：按昵称复用同一账号，便于答辩连续演示。"""
+    user = db.session.execute(
+        db.select(User).where(User.openid.is_(None), User.nickname == nickname)
+    ).scalar_one_or_none()
 
-    return db.session.get(User, user_id)
-
-
-def current_user():
-    """从 Authorization: Bearer <token> 解析当前用户。"""
-    header = request.headers.get("Authorization", "")
-    if not header.startswith("Bearer "):
-        raise ApiError(ERR_AUTH, "请先登录", 401)
-    token = header[7:].strip()
-    try:
-        payload = jwt.decode(token, current_app.config["JWT_SECRET_KEY"], algorithms=["HS256"])
-    except jwt.ExpiredSignatureError:
-        raise ApiError(ERR_AUTH, "登录已过期，请重新登录", 401)
-    except jwt.InvalidTokenError:
-        raise ApiError(ERR_AUTH, "无效的登录凭证", 401)
-
-    user = _load_user(int(payload["uid"]))
     if user is None:
-        raise ApiError(ERR_AUTH, "用户不存在，请重新登录", 401)
-    return user
+        user = User(nickname=nickname, avatar_url=None)
+        db.session.add(user)
+        db.session.commit()
+    return _issue(user)
 
 
-def login_required(fn):
-    """把当前用户注入 g.current_user。"""
-    @wraps(fn)
-    def wrapper(*args, **kwargs):
-        g.current_user = current_user()
-        return fn(*args, **kwargs)
-    return wrapper
+def wechat_login(code: str, nickname: str = None, avatar_url: str = None) -> dict:
+    """微信登录：MVP 不调用微信服务器，用 code 派生稳定 openid。
 
+    生产接入需在服务端配置 AppID/AppSecret，再调用 jscode2session 换真实 openid，
+    密钥不得下发小程序（PRD 6 非功能需求）。
+    """
+    openid = "wx_" + hashlib.sha256(code.encode("utf-8")).hexdigest()[:24]
+    user = db.session.execute(
+        db.select(User).where(User.openid == openid)
+    ).scalar_one_or_none()
 
-def owns(resource_user_id: int) -> bool:
-    """资源归属校验（AGENTS 后端规范 / TechDesign 9）。"""
-    return int(resource_user_id) == int(g.current_user.id)
+    if user is None:
+        user = User(
+            openid=openid,
+            nickname=(nickname or "微信用户")[:100],
+            avatar_url=avatar_url,
+        )
+        db.session.add(user)
+        db.session.commit()
+    elif nickname or avatar_url:
+        # 已有账号时补齐资料
+        user.nickname = (nickname or user.nickname)[:100]
+        user.avatar_url = avatar_url or user.avatar_url
+        db.session.commit()
+    return _issue(user)

@@ -1,7 +1,12 @@
-"""Flask 开发入口。生产用 Gunicorn：gunicorn -w 4 -b 0.0.0.0:8000 'app:create_app()'"""
+"""WSGI 入口。
+
+开发：python app.py
+生产：gunicorn -w 4 -b 0.0.0.0:8000 "app:app"
+"""
+
 from app import create_app
 
-application = create_app()
+app = create_app()
 
 if __name__ == "__main__":
-    application.run(host="0.0.0.0", port=8000, debug=False)
+    app.run(host="127.0.0.1", port=5000, debug=True)

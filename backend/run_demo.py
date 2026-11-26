@@ -1,28 +1,27 @@
-"""本地演示一键启动（实现补充，非 PRD/TechDesign 定义）：
+"""答辩演示入口：SQLite + Mock AI，无需 MySQL 与模型密钥。
 
-无需 MySQL、无需 AI Key，用 SQLite 文件库 + Mock AI 跑通全部闭环，
-便于在微信开发者工具联调前先验证后端接口。
-
-用法：python run_demo.py   →  http://localhost:8000
-切换到正式 MySQL：见 docs/DEPLOY.md（设置 DATABASE_URL / AI_MOCK=0 等）。
+用法：python run_demo.py
+监听 0.0.0.0:8000，与 frontend/src/api/config.js 的 BASE_URL 保持一致。
 """
+
 import os
+from pathlib import Path
 
-from app import create_app
-from app.config import Config
+BASE_DIR = Path(__file__).resolve().parent
 
+# 必须在导入 app 之前设置，Config 类在导入时读取环境变量
+os.environ.setdefault("DATABASE_URL", f"sqlite:///{(BASE_DIR / 'demo.db').as_posix()}")
+os.environ.setdefault("AI_MODE", "mock")
+os.environ.setdefault("UPLOAD_FOLDER", str(BASE_DIR / "uploads_demo"))
 
-class DemoConfig(Config):
-    # SQLite 文件库：免安装 MySQL；数据库文件在 backend/ 下，可随时删除重建
-    SQLALCHEMY_DATABASE_URI = "sqlite:///" + os.path.join(
-        os.path.dirname(os.path.abspath(__file__)), "demo.db"
-    )
-    SQLALCHEMY_ENGINE_OPTIONS = {}
-    AI_MOCK = True
-    UPLOAD_FOLDER = "uploads_demo"
+from app import create_app          # noqa: E402  环境变量就绪后再导入
+from app.config import Config       # noqa: E402
 
+app = create_app(Config)
 
 if __name__ == "__main__":
-    print("演示模式：SQLite + Mock AI，无需 MySQL / API Key")
-    print("接口地址：http://localhost:8000/api/v1")
-    create_app(DemoConfig).run(host="0.0.0.0", port=8000, debug=False)
+    print("PDF 智能学习助手 - 演示后端")
+    print("数据库：", app.config["SQLALCHEMY_DATABASE_URI"])
+    print("AI 模式：", app.config["AI_MODE"])
+    print("监听：http://0.0.0.0:8000/api/v1")
+    app.run(host="0.0.0.0", port=8000, debug=False)

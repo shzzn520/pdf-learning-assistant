@@ -1,51 +1,75 @@
-"""AC-02 真实验证：用 PyMuPDF 生成文字型 PDF → 上传 → 解析成功 → 知识点与页码落库。"""
+"""端到端上传测试：真实 PDF 解析闭环（AC-02）与扫描件优雅失败。"""
+
 import io
 
-import pymupdf
+from conftest import make_blank_pdf, make_pdf, upload_pdf
 
-from conftest import auth
-
-
-def _make_pdf(text: str) -> bytes:
-    doc = pymupdf.open()
-    page = doc.new_page()
-    page.insert_text((72, 100), text, fontsize=12)
-    data = doc.tobytes()
-    doc.close()
-    return data
+LONG_TEXT = (
+    "Distributed systems store multiple replicas for fault tolerance. "
+    "Cache coherence guarantees that every reader observes a consistent value "
+    "regardless of which replica it contacts."
+)
 
 
-class TestUploadE2E:
-    def test_text_pdf_upload_parses_to_knowledge(self, client, token):
-        h = auth(token)
-        cid = client.post("/api/v1/courses", json={"name": "真实PDF测试"}, headers=h).get_json()["data"]["id"]
-        pdf = _make_pdf("进程是程序的一次执行过程，是系统进行资源分配和调度的基本单位。" * 8)
-        r = client.post(
-            "/api/v1/documents/upload",
-            data={"course_id": str(cid), "file": (io.BytesIO(pdf), "lesson.pdf")},
-            content_type="multipart/form-data", headers=h,
-        )
-        data = r.get_json()["data"]
-        assert data["status"] == "parsed", r.get_json()
-        assert data["page_count"] == 1
+def _course(client, headers):
+    """建一个课程用于上传。"""
+    return client.post("/api/v1/courses", json={"name": "端到端测试"},
+                       headers=headers).get_json()["data"]["id"]
 
-        kp = client.get(f"/api/v1/documents/{data['document_id']}/knowledge", headers=h).get_json()["data"]
-        assert len(kp["knowledge_points"]) >= 1
-        first = kp["knowledge_points"][0]
-        assert first["page_start"] == 1 and first["page_end"] == 1
-        assert first["title"] and first["summary"]
 
-    def test_scanned_like_pdf_fails_gracefully(self, client, token):
-        """无文字的 PDF（模拟扫描件）应 status=failed 且保留 error_message。"""
-        h = auth(token)
-        cid = client.post("/api/v1/courses", json={"name": "扫描件测试"}, headers=h).get_json()["data"]["id"]
-        pdf = _make_pdf(" ")  # 空白页
-        r = client.post(
-            "/api/v1/documents/upload",
-            data={"course_id": str(cid), "file": (io.BytesIO(pdf), "scan.pdf")},
-            content_type="multipart/form-data", headers=h,
-        )
-        data = r.get_json()["data"]
-        assert data["status"] == "failed"
-        detail = client.get(f"/api/v1/documents/{data['document_id']}", headers=h).get_json()["data"]
-        assert detail["error_message"]
+def test_upload_text_pdf_end_to_end(client, auth):
+    """真实生成 PDF → 上传 → 解析 → 生成知识点，全链路通过。"""
+    course_id = _course(client, auth)
+    pdf = make_pdf([LONG_TEXT, LONG_TEXT + " Second page content for range check."])
+
+    body = upload_pdf(client, auth, course_id, pdf).get_json()
+    assert body["code"] == 0, body
+    assert body["data"]["status"] == "parsed"
+    assert body["data"]["knowledge_count"] >= 1
+
+    detail = client.get(f"/api/v1/documents/{body['data']['document_id']}",
+                        headers=auth).get_json()["data"]
+    assert detail["page_count"] == 2
+    assert detail["summary"]
+    for kp in detail["knowledge_points"]:
+        assert 1 <= kp["page_start"] <= kp["page_end"] <= 2
+
+
+def test_upload_scanned_pdf_marks_failed(client, auth):
+    """扫描件：状态落为 failed 并给出可读原因，不抛 500。"""
+    course_id = _course(client, auth)
+    body = upload_pdf(client, auth, course_id, make_blank_pdf(1)).get_json()
+
+    assert body["code"] == 0, "解析失败通过 status 返回，不应是接口异常"
+    assert body["data"]["status"] == "failed"
+    assert "扫描" in (body["data"]["error_message"] or "")
+
+    detail = client.get(f"/api/v1/documents/{body['data']['document_id']}",
+                        headers=auth).get_json()["data"]
+    assert detail["status"] == "failed"
+    assert detail["knowledge_points"] == []
+
+
+def test_upload_rejects_non_pdf(client, auth):
+    """非 PDF 文件被拒绝，返回 1008。"""
+    course_id = _course(client, auth)
+    resp = client.post(
+        "/api/v1/documents/upload",
+        data={"course_id": str(course_id), "file": (io.BytesIO(b"not a pdf"), "note.txt")},
+        headers=auth,
+        content_type="multipart/form-data",
+    )
+    assert resp.status_code == 400
+    assert resp.get_json()["code"] == 1008
+
+
+def test_upload_requires_course_id(client, auth):
+    """缺少 course_id 返回参数错误。"""
+    resp = client.post(
+        "/api/v1/documents/upload",
+        data={"file": (make_pdf([LONG_TEXT]), "a.pdf")},
+        headers=auth,
+        content_type="multipart/form-data",
+    )
+    assert resp.status_code == 422
+    assert resp.get_json()["code"] == 1007

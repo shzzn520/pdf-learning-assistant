@@ -1,138 +1,303 @@
-"""接口端到端测试：对应 spec AC-01~AC-10 的核心链路（Mock AI，无需真实 PDF 也能造知识点）。"""
-import io
-import os
-import sys
+"""接口层测试：覆盖 spec AC-01~AC-10、鉴权、参数校验与资源归属。"""
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from datetime import timedelta
 
-from app.extensions import db  # noqa: E402
-from app.models import Course, Document, KnowledgePoint, Question, User  # noqa: E402
-from conftest import auth  # noqa: E402
+from app.errors import ErrorCode
+from app.extensions import db
+from app.models import Document, KnowledgePoint, Question, ReviewTask, utcnow
+from conftest import make_pdf, upload_pdf
 
-
-def _seed(app, token, with_questions=False):
-    """直接造数据，绕开真实 PDF 上传（上传解析另测）。"""
-    with app.app_context():
-        from app.services.auth_service import current_user  # noqa: F401
-        user = db.session.query(User).filter_by(nickname="答题测试").first()
-        course = Course(user_id=user.id, name="操作系统", description="考研")
-        db.session.add(course)
-        db.session.commit()
-        doc = Document(course_id=course.id, filename="os.pdf", file_path="uploads_test/os.pdf",
-                       file_size=100, status="parsed", page_count=20, summary="操作系统摘要")
-        db.session.add(doc)
-        db.session.commit()
-        kp = KnowledgePoint(document_id=doc.id, title="进程调度", content="进程调度的概念与算法。",
-                            summary="调度概念", page_start=12, page_end=13)
-        db.session.add(kp)
-        db.session.commit()
-        ids = {"user": user.id, "course": course.id, "document": doc.id, "knowledge": kp.id}
-        if with_questions:
-            q1 = Question(knowledge_point_id=kp.id, question_type="single", difficulty="medium",
-                          question_text="下面哪项正确？", options_json=["A 对", "B 错"],
-                          answer_text="A 对", explanation="见第12页")
-            q2 = Question(knowledge_point_id=kp.id, question_type="multiple", difficulty="easy",
-                          question_text="哪些正确？", options_json=["A", "B"], answer_text="A,B", explanation="")
-            db.session.add_all([q1, q2])
-            db.session.commit()
-            ids["q1"], ids["q2"] = q1.id, q2.id
-        return ids
+SAMPLE_TEXT = [
+    "Chapter One: Cache coherence means all replicas of a memory block appear consistent to readers. "
+    "Write propagation describes how updates spread between nodes in a distributed system.",
+    "Chapter Two: Consistency models trade availability for correctness. "
+    "Strong consistency requires coordination, while eventual consistency allows temporary divergence.",
+]
 
 
-class TestCourses:
-    def test_ac01_create_list_update_delete(self, client, app, token):
-        h = auth(token)
-        r = client.post("/api/v1/courses", json={"name": "数据结构", "description": "课程"}, headers=h)
-        assert r.get_json()["code"] == 0
-        cid = r.get_json()["data"]["id"]
-        assert any(c["id"] == cid for c in client.get("/api/v1/courses", headers=h).get_json()["data"]["courses"])
-        r = client.put(f"/api/v1/courses/{cid}", json={"name": "数据结构（改）", "description": "更新"}, headers=h)
-        assert r.get_json()["data"]["name"] == "数据结构（改）"
-        r = client.delete(f"/api/v1/courses/{cid}", headers=h)
-        assert r.get_json()["data"]["deleted"] is True
-        assert not any(c["id"] == cid for c in client.get("/api/v1/courses", headers=h).get_json()["data"]["courses"])
-
-    def test_resource_ownership(self, client, token):
-        other = client.post("/api/v1/auth/test-login", json={"nickname": "另一个人"}).get_json()["data"]["token"]
-        cid = client.post("/api/v1/courses", json={"name": "我的课"}, headers=auth(token)).get_json()["data"]["id"]
-        r = client.get(f"/api/v1/courses/{cid}", headers=auth(other))
-        assert r.status_code == 400 and r.get_json()["code"] == 1001
+def _login(client, nickname="答辩同学"):
+    """测试登录并返回 (headers, user_id)。"""
+    body = client.post("/api/v1/auth/test-login", json={"nickname": nickname}).get_json()
+    return {"Authorization": f"Bearer {body['data']['token']}"}, body["data"]["user"]["id"]
 
 
-class TestKnowledgeAndQuestions:
-    def test_ac03_knowledge_with_page_and_summary(self, client, app, token):
-        ids = _seed(app, token)
-        r = client.get(f"/api/v1/documents/{ids['document']}/knowledge", headers=auth(token))
-        kp = r.get_json()["data"]["knowledge_points"][0]
-        assert kp["page_start"] == 12 and kp["page_end"] == 13
-        assert kp["summary"] == "调度概念"
-
-    def test_ac04_generate_questions(self, client, app, token):
-        ids = _seed(app, token)
-        r = client.post(f"/api/v1/knowledge/{ids['knowledge']}/generate-questions",
-                        json={"count": 10, "difficulty": "medium", "types": ["single", "multiple"]},
-                        headers=auth(token))
-        assert r.get_json()["code"] == 0
-        assert len(r.get_json()["data"]["questions"]) == 10
-        for q in r.get_json()["data"]["questions"]:
-            assert q["question_type"] in ("single", "multiple")
-
-    def test_ac05_ac06_answer_and_mistakes(self, client, app, token):
-        ids = _seed(app, token, with_questions=True)
-        h = auth(token)
-        r = client.post(f"/api/v1/questions/{ids['q1']}/answer", json={"answer": "A 对"}, headers=h)
-        assert r.get_json()["data"]["is_correct"] is True
-        r = client.post(f"/api/v1/questions/{ids['q2']}/answer", json={"answer": "A"}, headers=h)
-        assert r.get_json()["data"]["is_correct"] is False
-        mistakes = client.get("/api/v1/mistakes", headers=h).get_json()["data"]["mistakes"]
-        assert len(mistakes) == 1 and mistakes[0]["wrong_count"] == 1
-
-    def test_ac10_ask_with_sources(self, client, app, token):
-        ids = _seed(app, token)
-        r = client.post(f"/api/v1/knowledge/{ids['knowledge']}/ask",
-                        json={"question": "什么是进程调度？"}, headers=auth(token))
-        data = r.get_json()["data"]
-        assert data["answer"] and data["sources"]
-        assert data["sources"][0]["page_start"] == 12
+def _create_course(client, headers, name="分布式系统"):
+    resp = client.post("/api/v1/courses", json={"name": name, "description": "答辩演示课程"},
+                       headers=headers)
+    assert resp.status_code == 200, resp.get_json()
+    return resp.get_json()["data"]["id"]
 
 
-class TestReviewAndCheckin:
-    def test_ac07_ac08_review_flow(self, client, app, token):
-        ids = _seed(app, token)
-        h = auth(token)
-        # 答错生成复习任务
-        qid = client.post(f"/api/v1/knowledge/{ids['knowledge']}/generate-questions",
-                          json={"count": 1, "difficulty": "easy", "types": ["single"]}, headers=h) \
-                      .get_json()["data"]["questions"][0]["id"]
-        client.post(f"/api/v1/questions/{qid}/answer", json={"answer": "错误答案"}, headers=h)
-        tasks = client.get("/api/v1/review/today", headers=h).get_json()["data"]["tasks"]
-        assert len(tasks) >= 1
-        tid = tasks[0]["id"]
-        r = client.post(f"/api/v1/review/{tid}/complete", json={"is_correct": True}, headers=h)
-        assert r.get_json()["data"]["next_due_at"]
+def _prepare(client, headers):
+    """建课 + 上传两页文字 PDF，返回 (course_id, document_id, kp_ids)。"""
+    course_id = _create_course(client, headers)
+    resp = upload_pdf(client, headers, course_id, make_pdf(SAMPLE_TEXT))
+    body = resp.get_json()
+    assert resp.status_code == 200, body
+    assert body["data"]["status"] == "parsed", body
 
-    def test_checkin_and_stats(self, client, token):
-        h = auth(token)
-        r = client.post("/api/v1/checkin", json={}, headers=h)
-        assert r.get_json()["data"]["continuous_days"] == 1
-        r2 = client.post("/api/v1/checkin", json={}, headers=h)  # 幂等
-        assert r2.get_json()["data"]["continuous_days"] == 1
-        s = client.get("/api/v1/statistics/summary", headers=h).get_json()["data"]
-        assert s["today_checked"] is True and s["total_learning_days"] == 1
+    document_id = body["data"]["document_id"]
+    kps = client.get(f"/api/v1/documents/{document_id}/knowledge", headers=headers).get_json()["data"]
+    assert kps, "解析后应至少有一个知识点"
+    return course_id, document_id, [k["id"] for k in kps]
 
 
-class TestDocument:
-    def test_upload_rejects_non_pdf(self, client, token):
-        h = auth(token)
-        cid = client.post("/api/v1/courses", json={"name": "上传测试"}, headers=h).get_json()["data"]["id"]
-        r = client.post("/api/v1/documents/upload",
-                        data={"course_id": str(cid), "file": (io.BytesIO(b"hello"), "a.txt")},
-                        content_type="multipart/form-data", headers=h)
-        assert r.status_code == 400 and r.get_json()["code"] == 1007
+# ---------------------------- 认证 ---------------------------- #
 
-    def test_ac09_delete_document_cascades(self, client, app, token):
-        ids = _seed(app, token, with_questions=True)
-        h = auth(token)
-        r = client.delete(f"/api/v1/documents/{ids['document']}", headers=h)
-        assert r.get_json()["data"]["deleted"] is True
-        assert client.get(f"/api/v1/documents/{ids['document']}", headers=h).get_json()["code"] == 1002
+def test_login_returns_token_and_user(client):
+    """测试登录返回 token 与用户信息。"""
+    body = client.post("/api/v1/auth/test-login", json={"nickname": "小明"}).get_json()
+    assert body["code"] == 0
+    assert body["data"]["token"]
+    assert body["data"]["user"]["nickname"] == "小明"
+
+
+def test_login_rejects_blank_nickname(client):
+    """空昵称按参数错误返回 1007。"""
+    resp = client.post("/api/v1/auth/test-login", json={"nickname": "   "})
+    assert resp.status_code == 422
+    assert resp.get_json()["code"] == ErrorCode.VALIDATION
+
+
+def test_protected_api_requires_token(client):
+    """无 token 访问业务接口返回 401 + 1000。"""
+    resp = client.get("/api/v1/courses")
+    assert resp.status_code == 401
+    assert resp.get_json()["code"] == ErrorCode.AUTH
+
+
+# ---------------------------- AC-01 课程 ---------------------------- #
+
+def test_ac01_create_course_appears_in_list(client, auth):
+    """AC-01：创建课程后出现在列表中。"""
+    course_id = _create_course(client, auth, "操作系统")
+    data = client.get("/api/v1/courses", headers=auth).get_json()["data"]
+    assert any(item["id"] == course_id for item in data)
+
+
+def test_update_course_changes_name(client, auth):
+    """修改课程：名称与简介可更新（档案新增功能）。"""
+    course_id = _create_course(client, auth)
+    resp = client.put(f"/api/v1/courses/{course_id}",
+                      json={"name": "分布式系统（改）", "description": "新简介"}, headers=auth)
+    body = resp.get_json()
+    assert body["code"] == 0
+    assert body["data"]["name"] == "分布式系统（改）"
+
+    detail = client.get(f"/api/v1/courses/{course_id}", headers=auth).get_json()["data"]
+    assert detail["description"] == "新简介"
+
+
+def test_course_forbidden_for_other_user(client, auth, other_auth):
+    """资源归属：他人课程不可访问（1006）。"""
+    course_id = _create_course(client, auth)
+    resp = client.get(f"/api/v1/courses/{course_id}", headers=other_auth)
+    assert resp.status_code == 403
+    assert resp.get_json()["code"] == ErrorCode.FORBIDDEN
+
+
+# ---------------------------- AC-02/03 文档与知识点 ---------------------------- #
+
+def test_ac02_upload_pdf_is_parsed(client, auth):
+    """AC-02：上传文字型 PDF 后解析成功。"""
+    _, document_id, kp_ids = _prepare(client, auth)
+    detail = client.get(f"/api/v1/documents/{document_id}", headers=auth).get_json()["data"]
+    assert detail["status"] == Document.STATUS_PARSED
+    assert detail["page_count"] == 2
+    assert len(kp_ids) >= 1
+
+
+def test_ac03_knowledge_has_summary_and_page_range(client, auth):
+    """AC-03：知识点展示摘要与页码范围。"""
+    _, document_id, _ = _prepare(client, auth)
+    kps = client.get(f"/api/v1/documents/{document_id}/knowledge", headers=auth).get_json()["data"]
+    first = kps[0]
+    assert first["summary"]
+    assert 1 <= first["page_start"] <= first["page_end"] <= 2
+    assert first["title"]
+
+
+def test_favorite_toggles(client, auth):
+    """收藏接口幂等切换。"""
+    _, _, kp_ids = _prepare(client, auth)
+    first = client.post(f"/api/v1/knowledge/{kp_ids[0]}/favorite", headers=auth).get_json()["data"]
+    second = client.post(f"/api/v1/knowledge/{kp_ids[0]}/favorite", headers=auth).get_json()["data"]
+    assert first["favorited"] is True
+    assert second["favorited"] is False
+
+
+# ---------------------------- AC-04 出题 ---------------------------- #
+
+def test_ac04_generate_ten_questions(client, auth):
+    """AC-04：生成 10 道题，数量与格式符合要求。"""
+    _, _, kp_ids = _prepare(client, auth)
+    resp = client.post(
+        f"/api/v1/knowledge/{kp_ids[0]}/generate-questions",
+        json={"count": 10, "difficulty": "medium",
+              "types": ["single", "multiple", "boolean", "fill"]},
+        headers=auth,
+    )
+    body = resp.get_json()
+    assert body["code"] == 0, body
+    assert body["data"]["count"] == 10
+    for item in body["data"]["questions"]:
+        assert item["question_type"] in ("single", "multiple", "boolean", "fill")
+        assert item["question_text"]
+        assert item["options"] is not None
+
+
+def test_generate_questions_rejects_invalid_count(client, auth):
+    """count 超出 1~50 视为参数错误。"""
+    _, _, kp_ids = _prepare(client, auth)
+    resp = client.post(
+        f"/api/v1/knowledge/{kp_ids[0]}/generate-questions",
+        json={"count": 0, "types": ["single"]}, headers=auth,
+    )
+    assert resp.status_code == 422
+    assert resp.get_json()["code"] == ErrorCode.VALIDATION
+
+
+def test_generate_questions_rejects_empty_types(client, auth):
+    """题型数组不得为空。"""
+    _, _, kp_ids = _prepare(client, auth)
+    resp = client.post(
+        f"/api/v1/knowledge/{kp_ids[0]}/generate-questions",
+        json={"count": 3, "types": []}, headers=auth,
+    )
+    assert resp.status_code == 422
+    assert resp.get_json()["code"] == ErrorCode.VALIDATION
+
+
+# ---------------------------- AC-05/06 答题与错题 ---------------------------- #
+
+def _generate_single(client, auth, kp_id, count=3):
+    """生成单选题并返回题目 ID 列表。"""
+    body = client.post(
+        f"/api/v1/knowledge/{kp_id}/generate-questions",
+        json={"count": count, "types": ["single"]}, headers=auth,
+    ).get_json()
+    return [q["id"] for q in body["data"]["questions"]]
+
+
+def test_ac05_correct_answer_is_recorded(client, auth):
+    """AC-05：提交正确答案返回正确并保存记录。"""
+    _, _, kp_ids = _prepare(client, auth)
+    qid = _generate_single(client, auth, kp_ids[0])[0]
+
+    correct = db.session.get(Question, qid).answer_text
+    body = client.post(f"/api/v1/questions/{qid}/answer",
+                       json={"answer": correct}, headers=auth).get_json()
+    assert body["data"]["is_correct"] is True
+    assert body["data"]["correct_answer"]
+
+    summary = client.get("/api/v1/statistics/summary", headers=auth).get_json()["data"]
+    assert summary["total_answered"] == 1
+    assert summary["correct_rate"] == 1.0
+
+
+def test_ac06_wrong_answer_enters_mistakes(client, auth):
+    """AC-06：答错后进入错题本。"""
+    _, _, kp_ids = _prepare(client, auth)
+    qid = _generate_single(client, auth, kp_ids[0])[0]
+
+    wrong = "B" if db.session.get(Question, qid).answer_text != "B" else "C"
+    body = client.post(f"/api/v1/questions/{qid}/answer",
+                       json={"answer": wrong}, headers=auth).get_json()
+    assert body["data"]["is_correct"] is False
+
+    mistakes = client.get("/api/v1/mistakes", headers=auth).get_json()["data"]
+    assert any(m["question_id"] == qid for m in mistakes)
+    assert mistakes[0]["wrong_count"] >= 1
+
+
+def test_mistake_can_be_removed(client, auth):
+    """错题移除（实现补充接口）。"""
+    _, _, kp_ids = _prepare(client, auth)
+    qid = _generate_single(client, auth, kp_ids[0])[0]
+    wrong = "B" if db.session.get(Question, qid).answer_text != "B" else "C"
+    client.post(f"/api/v1/questions/{qid}/answer", json={"answer": wrong}, headers=auth)
+
+    record_id = client.get("/api/v1/mistakes", headers=auth).get_json()["data"][0]["record_id"]
+    assert client.delete(f"/api/v1/mistakes/{record_id}", headers=auth).get_json()["code"] == 0
+    assert client.get("/api/v1/mistakes", headers=auth).get_json()["data"] == []
+
+
+# ---------------------------- AC-07/08 复习 ---------------------------- #
+
+def test_ac07_today_review_shows_due_task(client, auth):
+    """AC-07：到期任务出现在今日复习；逾期单独标记。"""
+    _, _, kp_ids = _prepare(client, auth)
+    qid = _generate_single(client, auth, kp_ids[0])[0]
+    wrong = "B" if db.session.get(Question, qid).answer_text != "B" else "C"
+    client.post(f"/api/v1/questions/{qid}/answer", json={"answer": wrong}, headers=auth)
+
+    # 模拟时间推进到次日：把到期时间改到昨天，验证逾期分支
+    task = db.session.execute(db.select(ReviewTask)).scalars().first()
+    assert task is not None, "答题后应生成复习任务"
+    task.due_at = utcnow() - timedelta(days=1)
+    db.session.commit()
+
+    data = client.get("/api/v1/review/today", headers=auth).get_json()["data"]
+    assert data["total"] >= 1
+    assert any(t["id"] == task.id for t in data["overdue"])
+
+
+def test_ac08_complete_task_updates_next_due(client, auth):
+    """AC-08：完成复习后按规则给出下一次到期时间。"""
+    _, _, kp_ids = _prepare(client, auth)
+    qid = _generate_single(client, auth, kp_ids[0])[0]
+    wrong = "B" if db.session.get(Question, qid).answer_text != "B" else "C"
+    client.post(f"/api/v1/questions/{qid}/answer", json={"answer": wrong}, headers=auth)
+
+    task = db.session.execute(db.select(ReviewTask)).scalars().first()
+    body = client.post(f"/api/v1/review/{task.id}/complete",
+                       json={"result": "know"}, headers=auth).get_json()
+    assert body["code"] == 0
+    assert body["data"]["interval_days"] >= 1
+    assert body["data"]["next_due_at"] > utcnow().isoformat()
+
+
+# ---------------------------- AC-09 删除文档 ---------------------------- #
+
+def test_ac09_delete_document_cleans_related_data(client, auth, app):
+    """AC-09：删除文档后详情不可访问，知识点与文件都被清理。"""
+    _, document_id, kp_ids = _prepare(client, auth)
+    doc = db.session.get(Document, document_id)
+    stored_path = f"{app.config['UPLOAD_FOLDER']}/{doc.file_path}"
+
+    assert client.delete(f"/api/v1/documents/{document_id}", headers=auth).get_json()["code"] == 0
+
+    resp = client.get(f"/api/v1/documents/{document_id}", headers=auth)
+    assert resp.status_code == 404
+    assert resp.get_json()["code"] == ErrorCode.DOCUMENT_NOT_FOUND
+
+    assert db.session.get(KnowledgePoint, kp_ids[0]) is None
+    import os
+    assert not os.path.exists(stored_path)
+
+
+# ---------------------------- AC-10 提问 ---------------------------- #
+
+def test_ac10_ask_returns_page_sources(client, auth):
+    """AC-10：提问返回可用页码来源。"""
+    _, _, kp_ids = _prepare(client, auth)
+    body = client.post(f"/api/v1/knowledge/{kp_ids[0]}/ask",
+                       json={"question": "什么是缓存一致性？"}, headers=auth).get_json()
+    assert body["code"] == 0
+    assert body["data"]["answer"]
+    sources = body["data"]["sources"]
+    assert sources and sources[0]["page_start"] >= 1
+
+
+# ---------------------------- 统计与打卡 ---------------------------- #
+
+def test_checkin_is_idempotent(client, auth):
+    """打卡：同一天重复调用不报错，连续天数为 1。"""
+    first = client.post("/api/v1/checkin", headers=auth).get_json()["data"]
+    second = client.post("/api/v1/checkin", headers=auth).get_json()["data"]
+    assert first["checked_in_today"] is True
+    assert second["streak_days"] == 1
+    assert second["study_days"] == 1
+
+    summary = client.get("/api/v1/statistics/summary", headers=auth).get_json()["data"]
+    assert summary["checked_in_today"] is True

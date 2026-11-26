@@ -1,28 +1,177 @@
-"""复习算法：艾宾浩斯遗忘曲线的天级简化序列 + 简化 SM-2 难度因子。
+"""复习与错题服务：简化 SM-2 + 艾宾浩斯天级序列。"""
 
-用户确认：按艾宾浩斯遗忘曲线复习（PRD 的 1/3/7/15/30 与 TechDesign 的 1/3/7/15 冲突时，
-改用经典天级序列 1/2/4/7/15/30 天）。TechDesign 8 的其余规则保留：
-- 初始 ease_factor = 2.5
-- 答对且连续答对时延长间隔；答错后安排次日复习
-"""
 from datetime import datetime, timedelta
+from typing import Dict, List, Optional
 
-# 艾宾浩斯经典天级复习间隔（用户确认采用）
+from ..errors import BizError, ErrorCode
+from ..extensions import db
+from ..models import AnswerRecord, KnowledgePoint, Question, ReviewTask, utcnow
+from .knowledge_service import get_owned_knowledge
+
+# 已确认决策：天级序列 1/2/4/7/15/30；答错次日复习
 EBBINGHAUS_INTERVALS = [1, 2, 4, 7, 15, 30]
 
 
-def next_due(now: datetime, review_count: int, ease_factor: float, is_correct: bool) -> tuple[datetime, float, int]:
-    """返回 (下一次到期时间, 新 ease_factor, 新 review_count)。
+def _interval_days(review_count: int, ease_factor: float) -> int:
+    """按复习次数取基准间隔，用 ease_factor 微调，最小 1 天。"""
+    index = max(0, min(review_count - 1, len(EBBINGHAUS_INTERVALS) - 1))
+    base = EBBINGHAUS_INTERVALS[index]
+    days = round(base * float(ease_factor) / 2.5)
+    return max(1, days)
 
-    - 答错：次日复习（1 天），ease_factor 略降但不低于 1.3，连续次数归零。
-    - 答对：按当前 review_count 取序列间隔，乘 ease_factor 取整；连续次数 +1。
-    """
-    ef = float(ease_factor)
-    if not is_correct:
-        ef = max(1.3, round(ef - 0.2, 2))
-        return now + timedelta(days=1), ef, 0
 
-    ef = min(3.0, round(ef + 0.1, 2))
-    idx = min(int(review_count), len(EBBINGHAUS_INTERVALS) - 1)
-    days = max(1, round(EBBINGHAUS_INTERVALS[idx] * ef / 2.5))
-    return now + timedelta(days=days), ef, int(review_count) + 1
+def schedule_after_answer(user_id: int, kp_id: int, is_correct: bool) -> Optional[ReviewTask]:
+    """答题后更新复习计划：答错次日重来，答对按序列延长。"""
+    task = db.session.execute(
+        db.select(ReviewTask)
+        .where(
+            ReviewTask.user_id == user_id,
+            ReviewTask.knowledge_point_id == kp_id,
+            ReviewTask.status == ReviewTask.STATUS_PENDING,
+        )
+        .order_by(ReviewTask.id.desc())
+    ).scalars().first()
+
+    if task is None:
+        task = ReviewTask(
+            user_id=user_id,
+            knowledge_point_id=kp_id,
+            due_at=utcnow() + timedelta(days=1),
+            status=ReviewTask.STATUS_PENDING,
+            ease_factor=2.5,
+            review_count=0,
+        )
+        db.session.add(task)
+
+    ease = float(task.ease_factor or 2.5)
+    if is_correct:
+        task.review_count = int(task.review_count or 0) + 1
+        task.ease_factor = min(3.0, round(ease + 0.05, 2))
+        days = _interval_days(task.review_count, float(task.ease_factor))
+    else:
+        # 答错：重置进度，次日必须复习
+        task.review_count = 0
+        task.ease_factor = max(1.3, round(ease - 0.2, 2))
+        days = 1
+
+    task.due_at = utcnow() + timedelta(days=days)
+    task.status = ReviewTask.STATUS_PENDING
+    return task
+
+
+def today_tasks(user_id: int) -> Dict[str, List[dict]]:
+    """今日待复习 + 已逾期任务（含今天到期的都算今日）。"""
+    now = utcnow()
+    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    day_end = day_start + timedelta(days=1)
+
+    tasks = db.session.execute(
+        db.select(ReviewTask)
+        .where(
+            ReviewTask.user_id == user_id,
+            ReviewTask.status == ReviewTask.STATUS_PENDING,
+            ReviewTask.due_at < day_end,
+        )
+        .order_by(ReviewTask.due_at.asc())
+    ).scalars().all()
+
+    today, overdue = [], []
+    for task in tasks:
+        if task.due_at < day_start:
+            overdue.append(task.to_dict(overdue=True))
+        else:
+            today.append(task.to_dict(overdue=False))
+    return {"today": today, "overdue": overdue, "total": len(today) + len(overdue)}
+
+
+def complete_task(task_id: int, user_id: int, result: str = "know") -> dict:
+    """完成/跳过复习：更新状态并算出下一次到期时间（AC-08）。"""
+    task = db.session.get(ReviewTask, task_id)
+    if task is None:
+        raise BizError(ErrorCode.TASK_NOT_FOUND, "复习任务不存在", 404)
+    if task.user_id != user_id:
+        raise BizError(ErrorCode.FORBIDDEN, "无权操作该任务", 403)
+
+    if result == "unknown":
+        task.status = ReviewTask.STATUS_SKIPPED
+        task.review_count = 0
+        days = 1
+    else:
+        task.status = ReviewTask.STATUS_COMPLETED
+        task.review_count = int(task.review_count or 0) + 1
+        task.ease_factor = min(3.0, round(float(task.ease_factor or 2.5) + 0.05, 2))
+        days = _interval_days(task.review_count, float(task.ease_factor))
+
+    next_due = utcnow() + timedelta(days=days)
+
+    # 为后续复习建一条新的待办，保证任务链不断
+    db.session.add(ReviewTask(
+        user_id=user_id,
+        knowledge_point_id=task.knowledge_point_id,
+        due_at=next_due,
+        status=ReviewTask.STATUS_PENDING,
+        ease_factor=task.ease_factor,
+        review_count=task.review_count,
+    ))
+    db.session.commit()
+    return {
+        "task_id": task.id,
+        "status": task.status,
+        "next_due_at": next_due.isoformat(),
+        "interval_days": days,
+    }
+
+
+def list_mistakes(user_id: int, course_id: int = None, kp_id: int = None) -> List[dict]:
+    """错题本：同一题聚合错误次数，按最近答错时间倒序。"""
+    stmt = (
+        db.select(AnswerRecord)
+        .join(Question, AnswerRecord.question_id == Question.id)
+        .join(KnowledgePoint, Question.knowledge_point_id == KnowledgePoint.id)
+        .where(
+            AnswerRecord.user_id == user_id,
+            AnswerRecord.is_correct.is_(False),
+            AnswerRecord.removed_at.is_(None),
+        )
+        .order_by(AnswerRecord.answered_at.desc())
+    )
+    if kp_id:
+        stmt = stmt.where(Question.knowledge_point_id == kp_id)
+
+    rows = db.session.execute(stmt).scalars().all()
+
+    grouped: Dict[int, dict] = {}
+    for record in rows:
+        question = record.question
+        kp = db.session.get(KnowledgePoint, question.knowledge_point_id)
+        if course_id and (kp is None or kp.document.course_id != course_id):
+            continue
+        if kp is not None and kp.document.deleted_at is not None:
+            continue
+
+        item = grouped.get(question.id)
+        if item is None:
+            grouped[question.id] = {
+                "record_id": record.id,
+                "question_id": question.id,
+                "question_text": question.question_text,
+                "question_type": question.question_type,
+                "options": question.options or [],
+                "knowledge_point_id": question.knowledge_point_id,
+                "knowledge_title": kp.title if kp else "",
+                "wrong_count": 1,
+                "last_answered_at": record.answered_at.isoformat(),
+            }
+        else:
+            item["wrong_count"] += 1
+    return list(grouped.values())
+
+
+def remove_mistake(record_id: int, user_id: int) -> dict:
+    """从错题本移除：软标记，保留答题记录用于统计。"""
+    record = db.session.get(AnswerRecord, record_id)
+    if record is None or record.user_id != user_id:
+        raise BizError(ErrorCode.RECORD_NOT_FOUND, "错题记录不存在", 404)
+    record.removed_at = utcnow()
+    db.session.commit()
+    return {"record_id": record.id, "removed": True}

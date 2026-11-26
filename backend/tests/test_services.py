@@ -1,63 +1,149 @@
-"""服务层单测：PDF 解析失败、AI 格式/空内容、四种题型判分、艾宾浩斯间隔。"""
-import os
-import sys
+"""服务层单元测试：判分规则、文本切分、PDF 与模型输出校验。"""
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import pytest
 
-from app.services import grading_service, pdf_service, review_service  # noqa: E402
-from datetime import datetime  # noqa: E402
-
-
-class TestGrading:
-    def test_single(self):
-        assert grading_service.grade("single", "选项 A 正确", "选项 A 正确")
-        assert not grading_service.grade("single", "选项 A 正确", "选项 B")
-
-    def test_multiple_order_insensitive(self):
-        assert grading_service.grade("multiple", "A,C", "C, A")
-        assert not grading_service.grade("multiple", "A,C", "A,B")
-
-    def test_fill_ignore_case_and_space(self):
-        assert grading_service.grade("fill", "缓存一致性", " 缓存 一致性 ")
-        assert grading_service.grade("fill", "Cache", "cache")
-
-    def test_boolean(self):
-        assert grading_service.grade("boolean", "true", "正确")
-        assert grading_service.grade("boolean", "false", "错误")
-        assert not grading_service.grade("boolean", "true", "错误")
+from app.errors import BizError, ErrorCode
+from app.models import Question
+from app.services import ai_service, grading_service, pdf_service
+from conftest import make_blank_pdf, make_pdf
 
 
-class TestPdf:
-    def test_invalid_file_raises(self, tmp_path):
-        bad = tmp_path / "bad.pdf"
-        bad.write_bytes(b"not a pdf")
-        import pytest
-        with pytest.raises(pdf_service.PdfParseError):
-            pdf_service.extract_pages(str(bad))
-
-    def test_has_text_detection(self):
-        pages = [{"page": 1, "text": "这是一段足够长度的中文教材文本内容用于测试文字提取。" * 2}]
-        assert pdf_service.has_extractable_text(pages)
-        assert not pdf_service.has_extractable_text([{"page": 1, "text": ""}])
-
-    def test_split_keeps_page_range(self):
-        pages = [{"page": 3, "text": "标题\n\n段落内容。" * 50}]
-        chunks = pdf_service.split_into_chunks(pages, max_chars=120)
-        assert chunks and all(c["page_start"] == 3 and c["page_end"] == 3 for c in chunks)
+def _question(qtype, options, answer):
+    """构造未入库的题目对象，仅用于判分。"""
+    return Question(
+        question_type=qtype,
+        options=options,
+        answer_text=answer,
+        question_text="测试题干",
+        difficulty="medium",
+    )
 
 
-class TestReview:
-    def test_wrong_answer_next_day(self):
-        now = datetime(2026, 1, 1, 8, 0, 0)
-        due, ef, count = review_service.next_due(now, 2, 2.5, False)
-        assert (due - now).days == 1
-        assert ef < 2.5 and count == 0
+# ---------------------------- 判分规则 ---------------------------- #
 
-    def test_correct_answer_extends(self):
-        now = datetime(2026, 1, 1, 8, 0, 0)
-        due, ef, count = review_service.next_due(now, 0, 2.5, True)
-        assert (due - now).days >= 1
-        assert ef >= 2.5 and count == 1
+def test_grading_single_accepts_letter_and_full_text():
+    """单选：传字母 A 或选项全文都应判对（档案判分规则）。"""
+    q = _question("single", ["甲", "乙", "丙", "丁"], "甲")
+    assert grading_service.judge(q, "A") is True
+    assert grading_service.judge(q, "甲") is True
+    assert grading_service.judge(q, "B") is False
 
-    def test_ebbinghaus_sequence(self):
-        assert review_service.EBBINGHAUS_INTERVALS == [1, 2, 4, 7, 15, 30]
+
+def test_grading_multiple_order_insensitive():
+    """多选：顺序无关，集合相等才算对。"""
+    q = _question("multiple", ["甲", "乙", "丙", "丁"], "A,C")
+    assert grading_service.judge(q, "C,A") is True
+    assert grading_service.judge(q, "A") is False
+    assert grading_service.judge(q, "A,B") is False
+
+
+def test_grading_fill_ignores_space_and_case():
+    """填空：去空白 + 忽略大小写精确比对。"""
+    q = _question("fill", [], "Cache Coherence")
+    assert grading_service.judge(q, " cachecoherence ") is True
+    assert grading_service.judge(q, "cache") is False
+
+
+def test_grading_boolean_normalizes_variants():
+    """判断：正确/对/true 视为同一答案。"""
+    q = _question("boolean", ["正确", "错误"], "正确")
+    assert grading_service.judge(q, "对") is True
+    assert grading_service.judge(q, "true") is True
+    assert grading_service.judge(q, "错误") is False
+
+
+# ---------------------------- 文本切分 ---------------------------- #
+
+def test_chunk_text_respects_size_limit():
+    """切分后每块不超过设定字数。"""
+    text = "。".join([f"第{i}句内容用于测试切分逻辑" for i in range(30)]) + "。"
+    chunks = ai_service.chunk_text(text, 100)
+    assert chunks
+    assert all(len(c) <= 120 for c in chunks)
+
+
+def test_make_title_and_summary_are_bounded():
+    """标题与摘要长度受控，便于前端展示。"""
+    text = "缓存一致性是分布式系统中的核心问题，涉及多个副本的同步策略与失效处理机制。"
+    assert len(ai_service.make_title(text)) <= 24
+    assert len(ai_service.make_summary(text, 20)) <= 21
+
+
+# ---------------------------- PDF 校验 ---------------------------- #
+
+def test_pdf_rejects_non_pdf_extension():
+    """非 PDF 扩展名直接拒绝。"""
+    with pytest.raises(BizError) as exc:
+        pdf_service.validate_upload("note.docx", 100, b"%PDF-1.7", 20 * 1024 * 1024)
+    assert exc.value.code == ErrorCode.PDF_INVALID
+
+
+def test_pdf_rejects_oversize_file():
+    """超过大小限制返回 1010。"""
+    with pytest.raises(BizError) as exc:
+        pdf_service.validate_upload("big.pdf", 30 * 1024 * 1024, b"%PDF-1.7", 20 * 1024 * 1024)
+    assert exc.value.code == ErrorCode.FILE_TOO_LARGE
+
+
+def test_pdf_rejects_broken_header():
+    """扩展名对但文件头不对，说明是改名的文件。"""
+    with pytest.raises(BizError) as exc:
+        pdf_service.validate_upload("fake.pdf", 100, b"PK\x03\x04", 20 * 1024 * 1024)
+    assert exc.value.code == ErrorCode.PDF_INVALID
+
+
+def test_pdf_extracts_text_and_page_count(tmp_path, app):
+    """文字型 PDF：成功提取两页文本。"""
+    path = tmp_path / "ok.pdf"
+    path.write_bytes(make_pdf(["Chapter One Cache Basics", "Chapter Two Consistency Models"]))
+    pages, count = pdf_service.extract_pages(str(path))
+    assert count == 2
+    assert "Chapter One" in pages[0]
+
+
+def test_pdf_scanned_file_raises_readable_error(tmp_path, app):
+    """扫描件（无文字）应给出可读错误，而不是崩溃。"""
+    path = tmp_path / "scan.pdf"
+    path.write_bytes(make_blank_pdf(1))
+    with pytest.raises(BizError) as exc:
+        pdf_service.extract_pages(str(path))
+    assert exc.value.code == ErrorCode.PDF_INVALID
+    assert "扫描" in exc.value.message
+
+
+# ---------------------------- 模型输出校验 ---------------------------- #
+
+def test_validate_questions_rejects_answer_out_of_options(app):
+    """答案不在选项内必须整批失败（AGENTS 工作原则 4）。"""
+    with pytest.raises(BizError) as exc:
+        ai_service._validate_questions([{
+            "question_type": "single",
+            "question_text": "题干",
+            "options": ["甲", "乙"],
+            "answer_text": "Z",
+        }], ["single"])
+    assert exc.value.code == ErrorCode.AI_FAILED
+
+
+def test_validate_questions_rejects_empty_payload(app):
+    """空题目列表视为模型失败。"""
+    with pytest.raises(BizError) as exc:
+        ai_service._validate_questions([], ["single"])
+    assert exc.value.code == ErrorCode.AI_FAILED
+
+
+def test_mock_generation_covers_requested_types(app):
+    """Mock 出题覆盖四种题型且数量准确。"""
+
+    class FakeKp:
+        id = 1
+        title = "缓存一致性"
+        content = "缓存一致性要求多个副本对外表现一致。写传播策略决定了更新如何扩散。"
+        page_start = 3
+        page_end = 4
+
+    rows = ai_service.generate_questions(
+        FakeKp(), 4, "medium", ["single", "multiple", "boolean", "fill"]
+    )
+    assert [r["question_type"] for r in rows] == ["single", "multiple", "boolean", "fill"]
+    assert all(r["answer_text"] for r in rows)

@@ -1,45 +1,59 @@
-"""配置：全部敏感值从环境变量读取，禁止硬编码密钥。"""
+"""应用配置：统一从环境变量读取，禁止在代码里写死密钥或数据库密码。"""
+
 import os
+from pathlib import Path
 
 from dotenv import load_dotenv
 
-# 读取 backend/.env（若存在）；默认不覆盖已有的真实环境变量，便于 CI/生产注入
-load_dotenv(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".env"))
+# backend/ 目录，作为上传目录与 .env 的基准
+BASE_DIR = Path(__file__).resolve().parent.parent
+load_dotenv(BASE_DIR / ".env")
+
+
+def _default_database_uri() -> str:
+    """未配置 DATABASE_URL 时，默认连接本地 MySQL 8（utf8mb4）。"""
+    user = os.getenv("MYSQL_USER", "root")
+    password = os.getenv("MYSQL_PASSWORD", "root")
+    host = os.getenv("MYSQL_HOST", "127.0.0.1")
+    port = os.getenv("MYSQL_PORT", "3306")
+    name = os.getenv("MYSQL_DATABASE", "pdf_learning")
+    return f"mysql+pymysql://{user}:{password}@{host}:{port}/{name}?charset=utf8mb4"
 
 
 class Config:
-    # JWT 密钥：生产必须设置环境变量，否则使用开发默认值并在启动时告警
-    SECRET_KEY = os.getenv("SECRET_KEY", "dev-only-secret-change-me-please-set-env-in-production-32b")
-    JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", SECRET_KEY)
+    """开发环境默认配置（生产用环境变量覆盖）。"""
 
-    # MySQL 8，UTF-8（utf8mb4）；测试可用 SQLite（见 TestingConfig）
-    SQLALCHEMY_DATABASE_URI = os.getenv(
-        "DATABASE_URL",
-        "mysql+pymysql://root:root@localhost:3306/pdf_learning?charset=utf8mb4",
-    )
+    SECRET_KEY = os.getenv("SECRET_KEY", "dev-only-secret-change-me-at-least-32-bytes")
+
+    # 认证
+    JWT_SECRET = os.getenv("JWT_SECRET", SECRET_KEY)
+    JWT_ALGORITHM = "HS256"
+    JWT_EXPIRE_DAYS = int(os.getenv("JWT_EXPIRE_DAYS", "7"))
+
+    # 数据库
+    SQLALCHEMY_DATABASE_URI = os.getenv("DATABASE_URL") or _default_database_uri()
     SQLALCHEMY_TRACK_MODIFICATIONS = False
     SQLALCHEMY_ENGINE_OPTIONS = {"pool_pre_ping": True, "pool_recycle": 280}
 
-    # 上传文件：开发本地目录，生产可切 COS（接口预留见 storage_service）
-    UPLOAD_FOLDER = os.getenv("UPLOAD_FOLDER", "uploads")
-    MAX_CONTENT_LENGTH = 20 * 1024 * 1024  # 单文件 20MB（spec 6 / PRD 6）
+    # 文件上传：仅 PDF，默认 20MB（spec 6 非功能规格）
+    UPLOAD_FOLDER = os.getenv("UPLOAD_FOLDER", str(BASE_DIR / "uploads"))
+    MAX_CONTENT_LENGTH = int(os.getenv("MAX_PDF_MB", "20")) * 1024 * 1024
+    ALLOWED_EXTENSIONS = {"pdf"}
 
-    # AI：OpenAI-compatible REST API。未配置 key 时自动使用 Mock（便于答辩演示）
-    AI_API_BASE = os.getenv("AI_API_BASE", "https://api.openai.com/v1")
+    # 模型接口：mock 用于答辩演示与测试，openai 走 OpenAI 兼容 REST
+    AI_MODE = os.getenv("AI_MODE", "mock")
+    AI_BASE_URL = os.getenv("AI_BASE_URL", "https://api.openai.com/v1")
     AI_API_KEY = os.getenv("AI_API_KEY", "")
     AI_MODEL = os.getenv("AI_MODEL", "gpt-4o-mini")
     AI_TIMEOUT = int(os.getenv("AI_TIMEOUT", "60"))
-    AI_MOCK = os.getenv("AI_MOCK", "1") == "1"  # 默认 Mock，保证端到端可演示
 
-    # 微信登录（可选，MVP 以测试登录为主）
-    WECHAT_APPID = os.getenv("WECHAT_APPID", "")
-    WECHAT_SECRET = os.getenv("WECHAT_SECRET", "")
+    # 单页文本切分粒度（字符数），用于 mock 知识点抽取
+    CHUNK_SIZE = int(os.getenv("CHUNK_SIZE", "600"))
 
 
-class TestingConfig(Config):
-    """pytest 使用：SQLite 内存库 + Mock AI，不依赖外部服务。"""
+class TestConfig(Config):
+    """测试配置：内存 SQLite + Mock AI，避免依赖外部服务。"""
+
     TESTING = True
-    SQLALCHEMY_DATABASE_URI = "sqlite:///:memory:"
-    SQLALCHEMY_ENGINE_OPTIONS = {}
-    AI_MOCK = True
-    UPLOAD_FOLDER = "uploads_test"
+    SQLALCHEMY_DATABASE_URI = "sqlite://"
+    AI_MODE = "mock"
