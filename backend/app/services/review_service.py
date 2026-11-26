@@ -181,10 +181,26 @@ def list_mistakes(user_id: int, course_id: int = None, kp_id: int = None) -> Lis
 
 
 def remove_mistake(record_id: int, user_id: int) -> dict:
-    """从错题本移除：软标记，保留答题记录用于统计。"""
+    """从错题本移除：软标记，保留答题记录用于统计。
+
+    注意：错题本按「题」聚合（同一题答错多次只显示一条），
+    所以移除时要把该题所有未移除的错误记录一起标记，
+    否则删掉最新一条后旧记录会让这道题立刻「复活」。
+    """
     record = db.session.get(AnswerRecord, record_id)
-    if record is None or record.user_id != user_id:
-        raise BizError(ErrorCode.RECORD_NOT_FOUND, "错题记录不存在", 404)
-    record.removed_at = utcnow()
+    if record is None or record.user_id != user_id or record.removed_at is not None:
+        raise BizError(ErrorCode.RECORD_NOT_FOUND, "错题记录不存在或已移除", 404)
+
+    now = utcnow()
+    siblings = db.session.execute(
+        db.select(AnswerRecord).where(
+            AnswerRecord.user_id == user_id,
+            AnswerRecord.question_id == record.question_id,
+            AnswerRecord.is_correct.is_(False),
+            AnswerRecord.removed_at.is_(None),
+        )
+    ).scalars().all()
+    for item in siblings:
+        item.removed_at = now
     db.session.commit()
-    return {"record_id": record.id, "removed": True}
+    return {"record_id": record.id, "question_id": record.question_id, "removed": True, "removed_count": len(siblings)}

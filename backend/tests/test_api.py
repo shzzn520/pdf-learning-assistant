@@ -222,6 +222,42 @@ def test_mistake_can_be_removed(client, auth):
     assert client.get("/api/v1/mistakes", headers=auth).get_json()["data"] == []
 
 
+def test_remove_mistake_clears_all_records_of_same_question(client, auth):
+    """同一题答错多次时，移除一次必须整题消失（否则旧记录会让它复活）。"""
+    _, _, kp_ids = _prepare(client, auth)
+    qid = _generate_single(client, auth, kp_ids[0])[0]
+    wrong = "B" if db.session.get(Question, qid).answer_text != "B" else "C"
+    for _ in range(3):
+        client.post(f"/api/v1/questions/{qid}/answer", json={"answer": wrong}, headers=auth)
+
+    mistakes = client.get("/api/v1/mistakes", headers=auth).get_json()["data"]
+    assert len(mistakes) == 1 and mistakes[0]["wrong_count"] == 3
+
+    record_id = mistakes[0]["record_id"]
+    body = client.delete(f"/api/v1/mistakes/{record_id}", headers=auth).get_json()
+    assert body["data"]["removed_count"] == 3
+    assert client.get("/api/v1/mistakes", headers=auth).get_json()["data"] == []
+
+    # 已移除的记录再次移除按不存在处理
+    again = client.delete(f"/api/v1/mistakes/{record_id}", headers=auth)
+    assert again.status_code == 404
+    assert again.get_json()["code"] == 1011
+
+
+def test_answer_accepts_displayed_correct_answer(client, auth):
+    """接口下发的 correct_answer（"A. 选项全文"）必须能原样提交并判对。"""
+    _, _, kp_ids = _prepare(client, auth)
+    qid = _generate_single(client, auth, kp_ids[0])[0]
+
+    shown = client.post(f"/api/v1/questions/{qid}/answer",
+                        json={"answer": "Z"}, headers=auth).get_json()["data"]["correct_answer"]
+    assert shown.startswith(("A", "B", "C", "D")) and "." in shown
+
+    body = client.post(f"/api/v1/questions/{qid}/answer",
+                       json={"answer": shown}, headers=auth).get_json()
+    assert body["data"]["is_correct"] is True
+
+
 # ---------------------------- AC-07/08 复习 ---------------------------- #
 
 def test_ac07_today_review_shows_due_task(client, auth):

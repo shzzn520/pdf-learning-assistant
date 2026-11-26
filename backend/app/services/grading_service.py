@@ -25,8 +25,33 @@ def _norm_keep_space(text) -> str:
 
 
 def _letters_of(answer: str, options: List[str]) -> List[str]:
-    """把答案解析为字母集合，兼容 "A" / "A,C" / 选项原文。"""
-    tokens = [t for t in re.split(r"[,，\s]+", str(answer or "").strip()) if t]
+    """把答案解析为字母集合。
+
+    需要兼容四种前端可能提交的形态：
+    - 字母："A"
+    - 字母组："A,C"
+    - 选项原文："第一章 二叉树的遍历"
+    - 本接口自己下发的展示文本："A. 第一章 二叉树的遍历" / "A. 甲；B. 乙"
+
+    最后一种最容易被忽略，但 `correct_answer_text` 就是这种格式，
+    前端把它原样回传时必须判对，否则「标准答案提交即判错」。
+    """
+    text = str(answer or "").strip()
+    if not text:
+        return []
+
+    # 1) 整串就是某个选项原文
+    if text in options:
+        return ["ABCDEFGH"[options.index(text)]]
+
+    # 2) 字母前缀形态："A. 文本"、"A、文本"、"A: 文本"，多段用 ；;、 分隔
+    parts = [p for p in re.split(r"[；;]", text) if p.strip()]
+    prefix_re = re.compile(r"^([A-H])\s*[.、:：．)）]\s*")
+    if parts and all(prefix_re.match(p.strip()) for p in parts):
+        return sorted({prefix_re.match(p.strip()).group(1) for p in parts}, key="ABCDEFGH".index)
+
+    # 3) 裸字母或逗号分隔字母
+    tokens = [t for t in re.split(r"[,，\s]+", text) if t]
     letters = []
     for token in tokens:
         if len(token) == 1 and token.upper() in "ABCDEFGH":

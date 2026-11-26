@@ -52,6 +52,23 @@ def test_grading_boolean_normalizes_variants():
     assert grading_service.judge(q, "错误") is False
 
 
+def test_grading_accepts_its_own_displayed_answer():
+    """接口下发的 correct_answer 是「A. 选项全文」，回传必须判对。"""
+    single = _question("single", ["甲", "乙", "丙", "丁"], "A")
+    shown = grading_service.correct_answer_text(single)
+    assert shown == "A. 甲"
+    assert grading_service.judge(single, shown) is True
+
+    multi = _question("multiple", ["甲", "乙", "丙", "丁"], "A,C")
+    shown_multi = grading_service.correct_answer_text(multi)
+    assert shown_multi == "A. 甲；C. 丙"
+    assert grading_service.judge(multi, shown_multi) is True
+    assert grading_service.judge(multi, "A. 甲") is False
+
+    # 正文里恰好含「A.」不应被误判成字母前缀
+    assert grading_service.judge(_question("fill", [], "A. 甲"), "A. 甲") is True
+
+
 # ---------------------------- 文本切分 ---------------------------- #
 
 def test_chunk_text_respects_size_limit():
