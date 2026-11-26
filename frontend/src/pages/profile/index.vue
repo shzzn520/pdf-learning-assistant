@@ -1,13 +1,16 @@
 <!-- 个人中心（spec 3）：累计学习天数、连续打卡、收藏数量，以及课程/文档/错题入口。 -->
-<script setup>
+<script setup lang="ts">
 import { ref, computed } from 'vue'
 import { onShow, onPullDownRefresh } from '@dcloudio/uni-app'
 import { statsApi } from '../../api'
 import { useUserStore } from '../../stores/user'
+import type { StatsSummary } from '../../types/api'
 import CountUp from '../../components/animate/CountUp.vue'
 
 const user = useUserStore()
-const stats = ref({
+const stats = ref<StatsSummary>({
+  today_review_count: 0,
+  overdue_count: 0,
   study_days: 0,
   streak_days: 0,
   favorite_count: 0,
@@ -145,7 +148,7 @@ function logout() {
       </view>
 
       <view class="list-item" @tap="goMistakes">
-        <view class="icon-box icon-box-accent"><wd-icon name="flag" size="30rpx" color="#ea580c" /></view>
+        <view class="icon-box icon-box-accent"><wd-icon name="list" size="30rpx" color="#ea580c" /></view>
         <view class="li-main">
           <view class="entry-name">错题本</view>
           <view class="entry-sub">按题型筛选，支持重练与移除</view>

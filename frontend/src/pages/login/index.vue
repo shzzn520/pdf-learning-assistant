@@ -1,11 +1,12 @@
 <!-- 登录页（spec 3 登录页）：首版测试登录为主，微信环境额外提供微信登录入口。 -->
-<script setup>
+<script setup lang="ts">
 import { ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import { authApi } from '../../api'
 import { useUserStore } from '../../stores/user'
 import RevealText from '../../components/animate/RevealText.vue'
 import FadeIn from '../../components/animate/FadeIn.vue'
+import type { LoginData } from '../../types/api'
 
 const user = useUserStore()
 const nickname = ref('')
@@ -25,12 +26,12 @@ onShow(() => {
 })
 
 /** 登录成功后统一跳首页（reLaunch 清空页面栈，防止返回登录页）。 */
-function afterLogin(data) {
+function afterLogin(data: LoginData): void {
   user.save(data)
   uni.reLaunch({ url: '/pages/index/index' })
 }
 
-async function handleTestLogin() {
+async function handleTestLogin(): Promise<void> {
   const name = nickname.value.trim()
   if (!name) {
     uni.showToast({ title: '请输入昵称', icon: 'none' })
@@ -50,7 +51,7 @@ async function handleTestLogin() {
   }
 }
 
-function handleWechatLogin() {
+function handleWechatLogin(): void {
   loading.value = true
   uni.login({
     provider: 'weixin',

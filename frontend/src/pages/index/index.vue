@@ -1,16 +1,17 @@
 <!-- 首页（spec 3 首页）：今日复习、打卡状态、最近课程、累计答题与正确率。 -->
-<script setup>
+<script setup lang="ts">
 import { ref, computed } from 'vue'
 import { onShow, onPullDownRefresh } from '@dcloudio/uni-app'
 import { courseApi, statsApi } from '../../api'
 import { useUserStore } from '../../stores/user'
 import { fromNow } from '../../utils/format'
+import type { Course, StatsSummary } from '../../types/api'
 import CountUp from '../../components/animate/CountUp.vue'
 import FadeIn from '../../components/animate/FadeIn.vue'
 import StarBorder from '../../components/animate/StarBorder.vue'
 
 const user = useUserStore()
-const stats = ref({
+const stats = ref<StatsSummary>({
   today_review_count: 0,
   overdue_count: 0,
   checked_in_today: false,
@@ -22,12 +23,12 @@ const stats = ref({
   favorite_count: 0,
   courses: []
 })
-const courses = ref([])
+const courses = ref<Course[]>([])
 const loading = ref(true)
 
 // 新建课程弹层
 const creating = ref(false)
-const form = ref({ name: '', description: '' })
+const form = ref<{ name: string; description: string }>({ name: '', description: '' })
 const submitting = ref(false)
 
 const greeting = computed(() => {
@@ -52,7 +53,7 @@ function ensureLogin() {
   return true
 }
 
-async function load(silent = false) {
+async function load(silent = false): Promise<void> {
   if (!ensureLogin()) return
   if (!silent) loading.value = true
   try {
@@ -72,7 +73,7 @@ onPullDownRefresh(async () => {
   uni.stopPullDownRefresh()
 })
 
-async function doCheckin() {
+async function doCheckin(): Promise<void> {
   if (stats.value.checked_in_today) {
     uni.showToast({ title: '今天已经打过卡了', icon: 'none' })
     return
@@ -88,12 +89,12 @@ async function doCheckin() {
   }
 }
 
-function openCreate() {
+function openCreate(): void {
   form.value = { name: '', description: '' }
   creating.value = true
 }
 
-async function submitCreate() {
+async function submitCreate(): Promise<void> {
   const name = form.value.name.trim()
   if (!name) {
     uni.showToast({ title: '请输入课程名称', icon: 'none' })
@@ -112,7 +113,7 @@ async function submitCreate() {
   }
 }
 
-function goCourse(id) {
+function goCourse(id: number): void {
   uni.navigateTo({ url: `/pages/course/detail?id=${id}` })
 }
 function goReview() {

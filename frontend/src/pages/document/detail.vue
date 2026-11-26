@@ -1,22 +1,23 @@
 <!-- 文档详情（spec 3 文档详情页）：摘要、知识点列表、页码范围与收藏；支持生成题目、提问、看错题。 -->
-<script setup>
+<script setup lang="ts">
 import { ref, computed } from 'vue'
 import { onLoad, onPullDownRefresh } from '@dcloudio/uni-app'
 import { documentApi, knowledgeApi } from '../../api'
 import { DOC_STATUS_TEXT, fileSize, pageRange, fromNow } from '../../utils/format'
 import FadeIn from '../../components/animate/FadeIn.vue'
+import type { AskResult, DocumentDetail, KnowledgePoint } from '../../types/api'
 
-const documentId = ref(null)
-const doc = ref(null)
+const documentId = ref<number>(0)
+const doc = ref<DocumentDetail | null>(null)
 const loading = ref(true)
 const busyId = ref(0)
 
 // 提问弹层
 const asking = ref(false)
-const askTarget = ref(null)
+const askTarget = ref<KnowledgePoint | null>(null)
 const askText = ref('')
 const askLoading = ref(false)
-const askResult = ref(null)
+const askResult = ref<AskResult | null>(null)
 
 const knowledgePoints = computed(() => doc.value?.knowledge_points || [])
 const failed = computed(() => doc.value?.status === 'failed')
@@ -28,7 +29,7 @@ function statusClass(status) {
   return 'badge-neutral'
 }
 
-async function load() {
+async function load(): Promise<void> {
   if (!documentId.value) return
   try {
     doc.value = await documentApi.detail(documentId.value)
@@ -39,7 +40,7 @@ async function load() {
   }
 }
 
-onLoad((options) => {
+onLoad((options: Record<string, string>) => {
   documentId.value = Number(options.id)
   if (!documentId.value) {
     uni.showToast({ title: '缺少文档参数', icon: 'none' })
@@ -54,7 +55,7 @@ onPullDownRefresh(async () => {
 })
 
 /** 收藏/取消收藏：后端为切换接口，返回值即最终状态。 */
-async function toggleFavorite(item) {
+async function toggleFavorite(item: KnowledgePoint): Promise<void> {
   if (busyId.value) return
   busyId.value = item.id
   try {
@@ -68,19 +69,19 @@ async function toggleFavorite(item) {
   }
 }
 
-function goPractice(item) {
+function goPractice(item: KnowledgePoint): void {
   const title = encodeURIComponent(item.title)
   uni.navigateTo({ url: `/pages/practice/index?knowledgeId=${item.id}&title=${title}` })
 }
 
-function openAsk(item) {
+function openAsk(item: KnowledgePoint): void {
   askTarget.value = item
   askText.value = ''
   askResult.value = null
   asking.value = true
 }
 
-async function submitAsk() {
+async function submitAsk(): Promise<void> {
   const question = askText.value.trim()
   if (!question) {
     uni.showToast({ title: '请输入问题', icon: 'none' })

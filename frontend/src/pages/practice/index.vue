@@ -1,15 +1,20 @@
 <!-- 练习页（spec 3 练习页）：配置题量/难度/题型 → 逐题作答 → 展示对错、正确答案与解析并保存记录。 -->
-<script setup>
+<script setup lang="ts">
 import { ref, computed } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
 import { questionApi } from '../../api'
 import { difficultyText, typeText } from '../../utils/format'
+import type { AnswerResult, Difficulty, Question, QuestionType } from '../../types/api'
 
 const knowledgeId = ref(null)
 const kpTitle = ref('')
 
 const mode = ref('config') // config | quiz | summary
-const config = ref({ count: 10, difficulty: 'medium', types: ['single', 'multiple'] })
+const config = ref<{ count: number; difficulty: Difficulty; types: QuestionType[] }>({
+  count: 10,
+  difficulty: 'medium',
+  types: ['single', 'multiple']
+})
 const countOptions = [5, 10, 15, 20]
 const difficultyOptions = [
   { value: 'easy', label: '简单' },
@@ -23,11 +28,11 @@ const typeOptions = [
   { value: 'fill', label: '填空' }
 ]
 
-const questions = ref([])
+const questions = ref<Question[]>([])
 const index = ref(0)
-const picked = ref([]) // 单选/判断：单个下标；多选：下标数组
+const picked = ref<number[]>([]) // 单选/判断：单个下标；多选：下标数组
 const fillText = ref('')
-const feedback = ref(null)
+const feedback = ref<AnswerResult | null>(null)
 const submitting = ref(false)
 const starting = ref(false)
 const correctCount = ref(0)
@@ -64,7 +69,7 @@ const optionViews = computed(() =>
   })
 )
 
-onLoad((options_) => {
+onLoad((options_: Record<string, string>) => {
   knowledgeId.value = Number(options_.knowledgeId)
   kpTitle.value = decodeURIComponent(options_.title || '知识点')
   if (!knowledgeId.value) {
@@ -72,7 +77,7 @@ onLoad((options_) => {
   }
 })
 
-function toggleType(value) {
+function toggleType(value: QuestionType): void {
   const list = config.value.types
   const at = list.indexOf(value)
   if (at >= 0) {
@@ -86,7 +91,7 @@ function toggleType(value) {
   }
 }
 
-async function start() {
+async function start(): Promise<void> {
   if (!knowledgeId.value) return
   starting.value = true
   try {
@@ -119,7 +124,7 @@ function resetAnswer() {
   feedback.value = null
 }
 
-function choose(index_) {
+function choose(index_: number): void {
   if (feedback.value) return // 已作答不允许改选
   if (isMultiple.value) {
     const at = picked.value.indexOf(index_)
@@ -131,7 +136,7 @@ function choose(index_) {
 }
 
 /** 组装提交值：单选传字母、多选传字母集合、判断传选项原文、填空传文本。 */
-function buildAnswer() {
+function buildAnswer(): string {
   if (isFill.value) return fillText.value.trim()
   if (isMultiple.value) {
     return picked.value
@@ -144,12 +149,12 @@ function buildAnswer() {
   return 'ABCDEFGH'[picked.value[0]] || ''
 }
 
-function canSubmit() {
+function canSubmit(): boolean {
   if (isFill.value) return !!fillText.value.trim()
   return picked.value.length > 0
 }
 
-async function submit() {
+async function submit(): Promise<void> {
   if (!canSubmit() || submitting.value) return
   submitting.value = true
   try {

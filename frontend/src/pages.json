@@ -2,8 +2,8 @@
   "pages": [
     { "path": "pages/login/index", "style": { "navigationBarTitleText": "登录", "navigationBarBackgroundColor": "#0F766E", "navigationBarTextStyle": "white" } },
     { "path": "pages/index/index", "style": { "navigationBarTitleText": "学习首页", "enablePullDownRefresh": true } },
-    { "path": "pages/course/detail", "style": { "navigationBarTitleText": "课程详情" } },
-    { "path": "pages/document/detail", "style": { "navigationBarTitleText": "文档详情" } },
+    { "path": "pages/course/detail", "style": { "navigationBarTitleText": "课程详情", "enablePullDownRefresh": true } },
+    { "path": "pages/document/detail", "style": { "navigationBarTitleText": "文档详情", "enablePullDownRefresh": true } },
     { "path": "pages/practice/index", "style": { "navigationBarTitleText": "智能练习" } },
     { "path": "pages/mistakes/index", "style": { "navigationBarTitleText": "错题本", "enablePullDownRefresh": true } },
     { "path": "pages/review/index", "style": { "navigationBarTitleText": "今日复习", "enablePullDownRefresh": true } },

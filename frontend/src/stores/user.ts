@@ -4,21 +4,22 @@
  */
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
+import type { LoginData } from '../types/api'
 
 const TOKEN_KEY = 'token'
 const NICKNAME_KEY = 'nickname'
 const AVATAR_KEY = 'avatar_url'
 
 export const useUserStore = defineStore('user', () => {
-  const token = ref('')
-  const nickname = ref('')
-  const avatarUrl = ref('')
+  const token = ref<string>('')
+  const nickname = ref<string>('')
+  const avatarUrl = ref<string>('')
 
   const isLogin = computed(() => !!token.value)
   /** 无头像时用昵称首字做占位，避免列表里出现空头像。 */
   const initial = computed(() => (nickname.value || '同学').slice(0, 1))
 
-  function restore() {
+  function restore(): void {
     try {
       token.value = uni.getStorageSync(TOKEN_KEY) || ''
       nickname.value = uni.getStorageSync(NICKNAME_KEY) || ''
@@ -28,8 +29,8 @@ export const useUserStore = defineStore('user', () => {
     }
   }
 
-  /** 登录成功后写入；loginData 为 { token, user } */
-  function save(loginData) {
+  /** 登录成功后写入 */
+  function save(loginData: LoginData): void {
     token.value = loginData.token || ''
     nickname.value = (loginData.user && loginData.user.nickname) || '同学'
     avatarUrl.value = (loginData.user && loginData.user.avatar_url) || ''
@@ -42,7 +43,7 @@ export const useUserStore = defineStore('user', () => {
     }
   }
 
-  function clear() {
+  function clear(): void {
     token.value = ''
     nickname.value = ''
     avatarUrl.value = ''

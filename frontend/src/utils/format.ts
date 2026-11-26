@@ -5,7 +5,7 @@
  */
 
 /** 解析后端 UTC 时间字符串为 Date；空值返回 null。 */
-export function parseUTC(value) {
+export function parseUTC(value?: string | null): Date | null {
   if (!value) return null
   const text = String(value)
   const hasZone = /(?:Z|[+-]\d{2}:?\d{2})$/.test(text)
@@ -13,26 +13,26 @@ export function parseUTC(value) {
   return Number.isNaN(date.getTime()) ? null : date
 }
 
-function pad(n) {
+function pad(n: number): string {
   return n < 10 ? `0${n}` : String(n)
 }
 
 /** 本地化的 YYYY-MM-DD HH:mm。 */
-export function formatDateTime(value) {
+export function formatDateTime(value?: string | null): string {
   const date = parseUTC(value)
   if (!date) return ''
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
 /** 本地化的 YYYY-MM-DD。 */
-export function formatDate(value) {
+export function formatDate(value?: string | null): string {
   const date = parseUTC(value)
   if (!date) return ''
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
 }
 
 /** 相对时间：刚刚 / N 分钟前 / N 小时前 / N 天前 / 日期。 */
-export function fromNow(value) {
+export function fromNow(value?: string | null): string {
   const date = parseUTC(value)
   if (!date) return ''
   const diff = Date.now() - date.getTime()
@@ -47,21 +47,21 @@ export function fromNow(value) {
   return formatDate(value)
 }
 
-/** 复习到期文案：逾期 N 天 / 今天到期 / 明天到期。 */
-export function dueText(value, overdue = false) {
+/** 复习到期文案：已逾期 N 天 / 今天到期 / 具体日期。 */
+export function dueText(value?: string | null, overdue = false): string {
   const date = parseUTC(value)
   if (!date) return ''
   const now = new Date()
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate())
   const startOfDue = new Date(date.getFullYear(), date.getMonth(), date.getDate())
-  const days = Math.round((startOfToday - startOfDue) / (24 * 3600 * 1000))
+  const days = Math.round((startOfToday.getTime() - startOfDue.getTime()) / (24 * 3600 * 1000))
   if (days > 0 || overdue) return `已逾期 ${Math.max(days, 1)} 天`
   if (days === 0) return '今天到期'
   return formatDate(value)
 }
 
 /** 文件大小：B / KB / MB。 */
-export function fileSize(bytes) {
+export function fileSize(bytes?: number | null): string {
   const size = Number(bytes) || 0
   if (size < 1024) return `${size} B`
   if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`
@@ -69,47 +69,47 @@ export function fileSize(bytes) {
 }
 
 /** 页码范围：第 3 页 / 第 3-5 页。 */
-export function pageRange(start, end) {
+export function pageRange(start?: number | null, end?: number | null): string {
   if (!start) return ''
   if (!end || end === start) return `第 ${start} 页`
   return `第 ${start}-${end} 页`
 }
 
 /** 正确率百分比（后端给 0~1 小数）。 */
-export function percent(rate) {
+export function percent(rate?: number | null): string {
   const value = Number(rate) || 0
   return `${Math.round(value * 100)}%`
 }
 
-export const QUESTION_TYPE_TEXT = {
+export const QUESTION_TYPE_TEXT: Record<string, string> = {
   single: '单选题',
   multiple: '多选题',
   boolean: '判断题',
   fill: '填空题'
 }
 
-export const DIFFICULTY_TEXT = {
+export const DIFFICULTY_TEXT: Record<string, string> = {
   easy: '简单',
   medium: '中等',
   hard: '困难'
 }
 
-export const DOC_STATUS_TEXT = {
+export const DOC_STATUS_TEXT: Record<string, string> = {
   uploaded: '待解析',
   parsing: '解析中',
   parsed: '已解析',
   failed: '解析失败'
 }
 
-export function typeText(type) {
-  return QUESTION_TYPE_TEXT[type] || type || ''
+export function typeText(type?: string | null): string {
+  return (type && QUESTION_TYPE_TEXT[type]) || type || ''
 }
 
-export function difficultyText(value) {
-  return DIFFICULTY_TEXT[value] || value || ''
+export function difficultyText(value?: string | null): string {
+  return (value && DIFFICULTY_TEXT[value]) || value || ''
 }
 
 /** 选项字母：0 → A。 */
-export function letter(index) {
+export function letter(index: number): string {
   return 'ABCDEFGH'[index] || ''
 }

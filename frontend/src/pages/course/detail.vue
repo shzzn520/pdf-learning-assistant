@@ -1,14 +1,15 @@
 <!-- 课程详情（spec 3 课程详情页）：课程信息 + 文档列表 + 上传 PDF + 删除文档。 -->
-<script setup>
+<script setup lang="ts">
 import { ref, computed } from 'vue'
 import { onLoad, onPullDownRefresh } from '@dcloudio/uni-app'
 import { courseApi, documentApi } from '../../api'
 import { MAX_UPLOAD_MB } from '../../api/config'
 import { DOC_STATUS_TEXT, fileSize, fromNow } from '../../utils/format'
 import FadeIn from '../../components/animate/FadeIn.vue'
+import type { CourseDetail, DocumentItem } from '../../types/api'
 
-const courseId = ref(null)
-const course = ref(null)
+const courseId = ref<number>(0)
+const course = ref<CourseDetail | null>(null)
 const loading = ref(true)
 const uploading = ref(false)
 
@@ -26,7 +27,7 @@ function statusText(status) {
   return DOC_STATUS_TEXT[status] || status || '未知'
 }
 
-async function load() {
+async function load(): Promise<void> {
   if (!courseId.value) return
   try {
     course.value = await courseApi.detail(courseId.value)
@@ -37,7 +38,7 @@ async function load() {
   }
 }
 
-onLoad((options) => {
+onLoad((options: Record<string, string>) => {
   courseId.value = Number(options.id)
   if (!courseId.value) {
     uni.showToast({ title: '缺少课程参数', icon: 'none' })
@@ -76,7 +77,7 @@ function pickPdf() {
   })
 }
 
-async function doUpload(file) {
+async function doUpload(file: { path: string; size: number; name?: string }): Promise<void> {
   uploading.value = true
   uni.showLoading({ title: '上传并解析中…', mask: true })
   try {
@@ -103,11 +104,11 @@ async function doUpload(file) {
   }
 }
 
-function goDocument(id) {
+function goDocument(id: number): void {
   uni.navigateTo({ url: `/pages/document/detail?id=${id}` })
 }
 
-function removeDocument(doc) {
+function removeDocument(doc: DocumentItem): void {
   uni.showModal({
     title: '删除文档',
     content: `删除「${doc.filename}」后，其知识点、题目与答题记录将一并清除，无法恢复。`,

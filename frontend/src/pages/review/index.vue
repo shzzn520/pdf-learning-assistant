@@ -1,14 +1,15 @@
 <!-- 复习页（spec 3 复习页）：今日待复习与逾期任务，支持开始复习、完成或跳过。 -->
-<script setup>
+<script setup lang="ts">
 import { ref, computed } from 'vue'
 import { onShow, onPullDownRefresh } from '@dcloudio/uni-app'
 import { reviewApi } from '../../api'
 import { dueText, pageRange } from '../../utils/format'
+import type { ReviewResult, ReviewTask } from '../../types/api'
 import FadeIn from '../../components/animate/FadeIn.vue'
 
-const today = ref([])
-const overdue = ref([])
-const upcoming = ref([])
+const today = ref<ReviewTask[]>([])
+const overdue = ref<ReviewTask[]>([])
+const upcoming = ref<ReviewTask[]>([])
 const loading = ref(true)
 const busyId = ref(0)
 
@@ -28,7 +29,7 @@ const upcomingViews = computed(() =>
   }))
 )
 
-async function load() {
+async function load(): Promise<void> {
   try {
     const data = await reviewApi.today()
     today.value = data.today || []
@@ -51,7 +52,7 @@ onPullDownRefresh(async () => {
  * 完成或跳过：result=know 记完成并按间隔延长，unknown 记跳过并安排次日。
  * 成功后立即从列表移出，避免重复点击造成多条任务链。
  */
-async function complete(task, result) {
+async function complete(task: ReviewTask, result: ReviewResult): Promise<void> {
   if (busyId.value) return
   busyId.value = task.id
   try {
@@ -69,7 +70,7 @@ async function complete(task, result) {
   }
 }
 
-function practice(task) {
+function practice(task: ReviewTask | { knowledge_point_id: number; title: string }): void {
   const title = encodeURIComponent(task.title || '复习')
   uni.navigateTo({ url: `/pages/practice/index?knowledgeId=${task.knowledge_point_id}&title=${title}` })
 }
@@ -95,7 +96,7 @@ function goHome() {
         <view class="hero-num">{{ total }}<text class="hero-unit">项</text></view>
         <view class="hero-sub">
           <text v-if="overdue.length" class="hero-warn">逾期 {{ overdue.length }} 项 · </text>
-          <text>按艾宾浩斯 1/2/4/7/15/30 天间隔安排</text>
+          <text>按 1/2/4/7/15/30 天间隔排期</text>
         </view>
       </view>
       <view class="hero-cta" @tap="startReview">开始复习</view>

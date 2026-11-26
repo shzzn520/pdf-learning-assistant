@@ -1,11 +1,12 @@
 <!-- 错题本（spec 3 错题本）：展示错题、题型、知识点与错误次数，支持筛选、重新练习与移除。 -->
-<script setup>
+<script setup lang="ts">
 import { ref, computed } from 'vue'
 import { onShow, onPullDownRefresh } from '@dcloudio/uni-app'
 import { reviewApi } from '../../api'
 import { fromNow, typeText } from '../../utils/format'
+import type { Mistake } from '../../types/api'
 
-const list = ref([])
+const list = ref<Mistake[]>([])
 const loading = ref(true)
 const typeFilter = ref('all')
 const kpFilter = ref(0)
@@ -24,7 +25,7 @@ const filtered = computed(() => {
   return list.value.filter((item) => item.question_type === typeFilter.value)
 })
 
-async function load() {
+async function load(): Promise<void> {
   try {
     const params = kpFilter.value ? { knowledge_point_id: kpFilter.value } : {}
     list.value = await reviewApi.mistakes(params)
@@ -61,12 +62,12 @@ function clearKpFilter() {
   load()
 }
 
-function redo(item) {
+function redo(item: Mistake): void {
   const title = encodeURIComponent(item.knowledge_title || '错题重练')
   uni.navigateTo({ url: `/pages/practice/index?knowledgeId=${item.knowledge_point_id}&title=${title}` })
 }
 
-function remove(item) {
+function remove(item: Mistake): void {
   uni.showModal({
     title: '移出错题本',
     content: '移除后本条错题不再显示，答题记录仍保留用于统计。',
@@ -125,7 +126,7 @@ function remove(item) {
         <view class="m-stem">{{ item.question_text }}</view>
 
         <view class="m-kp">
-          <wd-icon name="flag" size="24rpx" color="#94a3b8" />
+          <wd-icon name="file" size="24rpx" color="#94a3b8" />
           <text class="m-kp-text ellipsis">{{ item.knowledge_title || '知识点已删除' }}</text>
         </view>
 
