@@ -13,7 +13,7 @@ bp = Blueprint("review", __name__)
 @bp.get("/review/today")
 @login_required
 def today():
-    """GET /review/today  今日待复习 + 逾期任务"""
+    """GET /review/today  今日待复习 + 逾期任务 + 未来 7 天即将到期"""
     user = current_user()
     return ok(review_service.today_tasks(user.id))
 

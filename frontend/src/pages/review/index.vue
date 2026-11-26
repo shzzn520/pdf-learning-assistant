@@ -1,124 +1,404 @@
+<!-- 复习页（spec 3 复习页）：今日待复习与逾期任务，支持开始复习、完成或跳过。 -->
 <script setup>
-import { ref } from 'vue'
-import { onShow } from '@dcloudio/uni-app'
+import { ref, computed } from 'vue'
+import { onShow, onPullDownRefresh } from '@dcloudio/uni-app'
 import { reviewApi } from '../../api'
+import { dueText, pageRange } from '../../utils/format'
+import FadeIn from '../../components/animate/FadeIn.vue'
 
-const tasks = ref([])
-const overdue = ref(0)
-const loading = ref(false)
+const today = ref([])
+const overdue = ref([])
+const upcoming = ref([])
+const loading = ref(true)
+const busyId = ref(0)
 
-onShow(() => load())
+const total = computed(() => today.value.length + overdue.value.length)
+const firstTask = computed(() => overdue.value[0] || today.value[0] || null)
+/** 今天没有到期任务时，用最近一项的到期日做解释文案。 */
+const nextDueText = computed(() => (upcoming.value.length ? dueText(upcoming.value[0].due_at) : ''))
+const upcomingViews = computed(() =>
+  upcoming.value.map((task) => ({
+    id: task.id,
+    title: task.title,
+    summary: task.summary,
+    reviewCount: task.review_count,
+    dueLabel: dueText(task.due_at),
+    pageLabel: pageRange(task.page_start, task.page_end),
+    knowledgePointId: task.knowledge_point_id
+  }))
+)
 
 async function load() {
-  loading.value = true
   try {
     const data = await reviewApi.today()
-    tasks.value = data.tasks || []
-    overdue.value = data.overdue_count || 0
-  } catch (e) { /* 已提示 */ }
-  loading.value = false
+    today.value = data.today || []
+    overdue.value = data.overdue || []
+    upcoming.value = data.upcoming || []
+  } catch (e) {
+    /* 请求层已提示 */
+  } finally {
+    loading.value = false
+  }
 }
 
-async function finish(task, correct) {
+onShow(load)
+onPullDownRefresh(async () => {
+  await load()
+  uni.stopPullDownRefresh()
+})
+
+/**
+ * 完成或跳过：result=know 记完成并按间隔延长，unknown 记跳过并安排次日。
+ * 成功后立即从列表移出，避免重复点击造成多条任务链。
+ */
+async function complete(task, result) {
+  if (busyId.value) return
+  busyId.value = task.id
   try {
-    const r = await reviewApi.complete(task.id, correct)
-    uni.showToast({ title: correct ? `下次复习：${r.next_due_at?.slice(0, 10)}` : '明天再复习', icon: 'none' })
-    load()
-  } catch (e) { /* 已提示 */ }
+    const data = await reviewApi.complete(task.id, result)
+    today.value = today.value.filter((row) => row.id !== task.id)
+    overdue.value = overdue.value.filter((row) => row.id !== task.id)
+    const tip = result === 'know'
+      ? `已掌握，${data.interval_days} 天后再复习`
+      : '已标记，明天再复习'
+    uni.showToast({ title: tip, icon: 'none' })
+  } catch (e) {
+    /* 已提示 */
+  } finally {
+    busyId.value = 0
+  }
 }
 
-function skip(task) {
-  uni.showModal({
-    title: '跳过任务', content: '跳过将把该任务推迟到明天，确定吗？',
-    success: async (r) => { if (r.confirm) await finish(task, false) }
-  })
+function practice(task) {
+  const title = encodeURIComponent(task.title || '复习')
+  uni.navigateTo({ url: `/pages/practice/index?knowledgeId=${task.knowledge_point_id}&title=${title}` })
 }
 
-function study(task) {
-  uni.navigateTo({ url: `/pages/practice/index?knowledgeId=${task.knowledge_point_id}&title=${encodeURIComponent(task.title)}` })
+function startReview() {
+  if (!firstTask.value) {
+    uni.showToast({ title: '今天没有待复习任务', icon: 'none' })
+    return
+  }
+  practice(firstTask.value)
+}
+
+function goHome() {
+  uni.switchTab({ url: '/pages/index/index' })
 }
 </script>
 
 <template>
   <view class="page stack">
-    <!-- 概览 -->
-    <view class="review-hero">
-      <view class="row between">
-        <view>
-          <view class="hero-label">今日待复习</view>
-          <view class="hero-num">{{ tasks.length }}</view>
-        </view>
-        <view class="hero-side">
-          <wd-icon name="clock" size="28rpx" color="rgba(255,255,255,0.85)" />
-          <text class="hero-side-text">逾期 {{ overdue }} 项</text>
+    <view class="hero">
+      <view class="hero-main">
+        <view class="hero-label">今日待复习</view>
+        <view class="hero-num">{{ total }}<text class="hero-unit">项</text></view>
+        <view class="hero-sub">
+          <text v-if="overdue.length" class="hero-warn">逾期 {{ overdue.length }} 项 · </text>
+          <text>按艾宾浩斯 1/2/4/7/15/30 天间隔安排</text>
         </view>
       </view>
+      <view class="hero-cta" @tap="startReview">开始复习</view>
     </view>
 
-    <view v-for="t in tasks" :key="t.id" class="task-card">
-      <view class="row between">
-        <text class="t-title flex-1 ellipsis">{{ t.title }}</text>
-        <text v-if="t.is_overdue" class="badge badge-danger">逾期</text>
-      </view>
+    <view v-if="loading && !total" class="card skeleton">
+      <view class="skeleton-line w70" />
+      <view class="skeleton-line w90" />
+    </view>
 
-      <text class="task-summary">{{ t.summary || '点击查看知识点' }}</text>
+    <view v-else-if="!total && !upcoming.length" class="card empty">
+      <wd-icon name="check-circle" size="72rpx" color="#a7f3d0" />
+      <text>还没有复习计划，去文档里生成题目并答一次题就会自动排期</text>
+      <button class="btn btn-ghost btn-sm" @tap="goHome">回到首页</button>
+    </view>
 
-      <view class="row" style="gap: 8rpx; margin-top: 12rpx" v-if="t.page_start">
-        <text class="badge">
-          <wd-icon name="file-pdf" size="22rpx" color="#0f766e" />
-          P{{ t.page_start }}<text v-if="t.page_end !== t.page_start">–{{ t.page_end }}</text>
-        </text>
-      </view>
-
-      <view class="row" style="gap: 14rpx; margin-top: 24rpx">
-        <button class="btn btn-primary btn-sm flex-1" @tap="study(t)">去复习</button>
-        <button class="btn btn-secondary btn-sm flex-1" @tap="finish(t, true)">已掌握</button>
-        <button class="btn btn-ghost btn-sm" @tap="skip(t)">跳过</button>
+    <view v-else-if="!total" class="card zero-card">
+      <view class="zero-title">今天没有到期任务</view>
+      <view class="zero-sub">
+        刚学过的知识点已按 1/2/4/7/15/30 天序列排好，最近一项安排在{{ nextDueText }}
       </view>
     </view>
 
-    <view v-if="!tasks.length && !loading" class="empty">
-      <wd-icon name="check-circle-filled" size="80rpx" color="#a7d9c9" />
-      <text>今日复习任务已完成，休息一下吧</text>
-    </view>
+    <!-- 逾期优先展示 -->
+    <template v-if="overdue.length">
+      <view class="section-head">
+        <text class="section-title">逾期任务</text>
+        <text class="badge badge-danger">{{ overdue.length }} 项</text>
+      </view>
+      <FadeIn>
+        <view class="stack">
+          <view v-for="task in overdue" :key="task.id" class="card task task-overdue">
+            <view class="task-head">
+              <text class="task-title">{{ task.title }}</text>
+              <text class="task-due">{{ dueText(task.due_at, true) }}</text>
+            </view>
+            <view v-if="task.summary" class="task-summary">{{ task.summary }}</view>
+            <view class="task-meta">
+              <text>{{ pageRange(task.page_start, task.page_end) }}</text>
+              <text class="dot">·</text>
+              <text>已复习 {{ task.review_count }} 次</text>
+            </view>
+            <view class="task-actions">
+              <view class="act act-primary" @tap="practice(task)">去练习</view>
+              <view class="act" @tap="complete(task, 'unknown')">再看看</view>
+              <view class="act act-ok" @tap="complete(task, 'know')">记住了</view>
+            </view>
+          </view>
+        </view>
+      </FadeIn>
+    </template>
+
+    <!-- 今日任务 -->
+    <template v-if="today.length">
+      <view class="section-head">
+        <text class="section-title">今日任务</text>
+        <text class="badge">{{ today.length }} 项</text>
+      </view>
+      <view class="stack">
+        <view v-for="task in today" :key="task.id" class="card task">
+          <view class="task-head">
+            <text class="task-title">{{ task.title }}</text>
+            <text class="task-due task-due-normal">{{ dueText(task.due_at) }}</text>
+          </view>
+          <view v-if="task.summary" class="task-summary">{{ task.summary }}</view>
+          <view class="task-meta">
+            <text>{{ pageRange(task.page_start, task.page_end) }}</text>
+            <text class="dot">·</text>
+            <text>已复习 {{ task.review_count }} 次</text>
+          </view>
+          <view class="task-actions">
+            <view class="act act-primary" @tap="practice(task)">去练习</view>
+            <view class="act" @tap="complete(task, 'unknown')">再看看</view>
+            <view class="act act-ok" @tap="complete(task, 'know')">记住了</view>
+          </view>
+        </view>
+      </view>
+    </template>
+    <!-- 即将到期：只读展示，说明复习算法已排期 -->
+    <template v-if="upcomingViews.length">
+      <view class="section-head">
+        <text class="section-title">即将到期</text>
+        <text class="badge badge-neutral">未来 7 天</text>
+      </view>
+      <view class="card upcoming">
+        <view v-for="item in upcomingViews" :key="item.id" class="up-row">
+          <view class="up-main">
+            <view class="up-title ellipsis">{{ item.title }}</view>
+            <view class="up-meta">{{ item.dueLabel }} · {{ item.pageLabel }} · 已复习 {{ item.reviewCount }} 次</view>
+          </view>
+          <text class="up-go" @tap="practice({ knowledge_point_id: item.knowledgePointId, title: item.title })">先练</text>
+        </view>
+      </view>
+    </template>
   </view>
 </template>
 
-<style scoped lang="scss">
-.review-hero {
-  background: linear-gradient(135deg, $primary 0%, $primary-strong 100%);
-  border-radius: $radius-lg;
-  padding: 32rpx;
-  box-shadow: $shadow-card;
-}
-.hero-label { font-size: $fs-small; color: rgba(255, 255, 255, 0.82); }
-.hero-num { font-size: 64rpx; font-weight: 700; color: #ffffff; line-height: 1.1; margin-top: 6rpx; }
-.hero-side {
+<style scoped>
+.hero {
   display: flex;
   align-items: center;
-  gap: 8rpx;
-  padding: 10rpx 20rpx;
-  border-radius: $radius-pill;
-  background: rgba(255, 255, 255, 0.16);
+  gap: 20rpx;
+  background: linear-gradient(135deg, #0f766e 0%, #115e59 100%);
+  border-radius: 24rpx;
+  padding: 32rpx;
+  color: #fff;
+  box-shadow: 0 12rpx 28rpx rgba(15, 118, 110, 0.2);
 }
-.hero-side-text { font-size: $fs-caption; color: #ffffff; font-weight: 600; }
+.hero-main {
+  flex: 1;
+  min-width: 0;
+}
+.hero-label {
+  font-size: 23rpx;
+  color: rgba(255, 255, 255, 0.78);
+}
+.hero-num {
+  margin-top: 4rpx;
+  font-size: 68rpx;
+  font-weight: 700;
+  line-height: 1.05;
+  letter-spacing: -1rpx;
+}
+.hero-unit {
+  font-size: 24rpx;
+  font-weight: 500;
+  margin-left: 8rpx;
+  color: rgba(255, 255, 255, 0.82);
+}
+.hero-sub {
+  margin-top: 10rpx;
+  font-size: 21rpx;
+  color: rgba(255, 255, 255, 0.72);
+  line-height: 1.5;
+}
+.hero-warn {
+  color: #fde68a;
+  font-weight: 600;
+}
+.hero-cta {
+  flex-shrink: 0;
+  padding: 0 32rpx;
+  height: 76rpx;
+  line-height: 76rpx;
+  border-radius: 999rpx;
+  background: #fff;
+  color: #0f766e;
+  font-size: 26rpx;
+  font-weight: 700;
+}
 
-.task-card {
-  background: $bg-card;
-  border: 1rpx solid $border-light;
-  border-radius: $radius-lg;
-  padding: 28rpx;
+.task {
+  padding: 24rpx 28rpx;
+}
+.task-overdue {
+  border-color: #fecaca;
+  background: #fffafa;
+}
+.task-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 16rpx;
+}
+.task-title {
+  flex: 1;
+  font-size: 29rpx;
+  font-weight: 600;
+  color: #134e4a;
+  line-height: 1.5;
+}
+.task-due {
+  flex-shrink: 0;
+  font-size: 21rpx;
+  font-weight: 600;
+  color: #dc2626;
+  padding-top: 4rpx;
+}
+.task-due-normal {
+  color: #0f766e;
 }
 .task-summary {
-  display: block;
-  margin-top: 12rpx;
-  font-size: $fs-small;
+  margin-top: 10rpx;
+  font-size: 24rpx;
+  color: #64748b;
   line-height: 1.65;
-  color: $text-muted;
-  overflow: hidden;
-  text-overflow: ellipsis;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.task-meta {
+  margin-top: 12rpx;
+  font-size: 21rpx;
+  color: #94a3b8;
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+}
+.dot {
+  color: #cbd5e1;
+}
+.task-actions {
+  margin-top: 20rpx;
+  padding-top: 18rpx;
+  border-top: 1rpx solid #edf2f2;
+  display: flex;
+  gap: 14rpx;
+  justify-content: flex-end;
+}
+.act {
+  padding: 0 26rpx;
+  height: 64rpx;
+  line-height: 64rpx;
+  border-radius: 999rpx;
+  background: #f2f7f6;
+  color: #475569;
+  font-size: 23rpx;
+  font-weight: 600;
+}
+.act-primary {
+  background: #e6f7f3;
+  color: #0f766e;
+}
+.act-ok {
+  background: #0f766e;
+  color: #fff;
+}
+
+.skeleton-line {
+  height: 30rpx;
+  border-radius: 8rpx;
+  background: #eef4f3;
+  margin-bottom: 18rpx;
+}
+.w70 { width: 70%; }
+.w90 { width: 90%; }
+
+/* 今日无到期任务 */
+.zero-card {
+  background: #f0fdfa;
+  border: 1rpx solid #ccfbf1;
+  padding: 28rpx;
+}
+.zero-title {
+  font-size: 29rpx;
+  font-weight: 700;
+  color: #0f766e;
+}
+.zero-sub {
+  margin-top: 10rpx;
+  font-size: 24rpx;
+  color: #475569;
+  line-height: 1.65;
+}
+
+/* 即将到期 */
+.upcoming {
+  padding: 4rpx 28rpx;
+}
+.up-row {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+  padding: 20rpx 0;
+  border-bottom: 1rpx solid #edf2f2;
+}
+.up-row:last-child {
+  border-bottom: none;
+}
+.up-main {
+  flex: 1;
+  min-width: 0;
+}
+.up-title {
+  font-size: 27rpx;
+  font-weight: 600;
+  color: #134e4a;
+}
+.up-meta {
+  margin-top: 6rpx;
+  font-size: 21rpx;
+  color: #94a3b8;
+}
+.up-go {
+  flex-shrink: 0;
+  padding: 0 22rpx;
+  height: 56rpx;
+  line-height: 56rpx;
+  border-radius: 999rpx;
+  background: #f2f7f6;
+  color: #0f766e;
+  font-size: 22rpx;
+  font-weight: 600;
+}
+
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 20rpx;
+  padding: 88rpx 24rpx;
+  color: #94a3b8;
+  font-size: 26rpx;
+  text-align: center;
 }
 </style>

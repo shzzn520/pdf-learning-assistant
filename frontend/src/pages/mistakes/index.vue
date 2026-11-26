@@ -1,115 +1,259 @@
+<!-- 错题本（spec 3 错题本）：展示错题、题型、知识点与错误次数，支持筛选、重新练习与移除。 -->
 <script setup>
-import { ref } from 'vue'
-import { onLoad, onShow } from '@dcloudio/uni-app'
+import { ref, computed } from 'vue'
+import { onShow, onPullDownRefresh } from '@dcloudio/uni-app'
 import { reviewApi } from '../../api'
+import { fromNow, typeText } from '../../utils/format'
 
-const filter = ref({})
 const list = ref([])
-const typeText = { single: '单选题', multiple: '多选题', boolean: '判断题', fill: '填空题' }
+const loading = ref(true)
+const typeFilter = ref('all')
+const kpFilter = ref(0)
+const kpFilterTitle = ref('')
 
-onLoad((options) => { if (options.documentId) filter.value.document_id = options.documentId })
-onShow(() => load())
+const typeTabs = [
+  { value: 'all', label: '全部' },
+  { value: 'single', label: '单选' },
+  { value: 'multiple', label: '多选' },
+  { value: 'boolean', label: '判断' },
+  { value: 'fill', label: '填空' }
+]
+
+const filtered = computed(() => {
+  if (typeFilter.value === 'all') return list.value
+  return list.value.filter((item) => item.question_type === typeFilter.value)
+})
 
 async function load() {
   try {
-    const data = await reviewApi.mistakes(filter.value)
-    list.value = data.mistakes || []
-  } catch (e) { /* 已提示 */ }
+    const params = kpFilter.value ? { knowledge_point_id: kpFilter.value } : {}
+    list.value = await reviewApi.mistakes(params)
+  } catch (e) {
+    /* 请求层已提示 */
+  } finally {
+    loading.value = false
+  }
 }
 
-function clearFilter() { filter.value = {}; load() }
+onShow(() => {
+  // 从文档详情/练习页跳转过来时，缓存里带着筛选条件
+  try {
+    const filter = uni.getStorageSync('mistakes_filter')
+    if (filter && filter.knowledge_point_id) {
+      kpFilter.value = Number(filter.knowledge_point_id)
+      kpFilterTitle.value = filter.title || '当前知识点'
+      uni.removeStorageSync('mistakes_filter')
+    }
+  } catch (e) {
+    /* 忽略缓存异常 */
+  }
+  load()
+})
 
-function remove(recordId) {
+onPullDownRefresh(async () => {
+  await load()
+  uni.stopPullDownRefresh()
+})
+
+function clearKpFilter() {
+  kpFilter.value = 0
+  kpFilterTitle.value = ''
+  load()
+}
+
+function redo(item) {
+  const title = encodeURIComponent(item.knowledge_title || '错题重练')
+  uni.navigateTo({ url: `/pages/practice/index?knowledgeId=${item.knowledge_point_id}&title=${title}` })
+}
+
+function remove(item) {
   uni.showModal({
-    title: '移除错题', content: '确定从错题本移除这条记录吗？',
-    success: async (r) => {
-      if (!r.confirm) return
+    title: '移出错题本',
+    content: '移除后本条错题不再显示，答题记录仍保留用于统计。',
+    confirmText: '移除',
+    success: async (res) => {
+      if (!res.confirm) return
       try {
-        await reviewApi.removeMistake(recordId)
+        await reviewApi.removeMistake(item.record_id)
+        list.value = list.value.filter((row) => row.record_id !== item.record_id)
         uni.showToast({ title: '已移除', icon: 'success' })
-        load()
-      } catch (e) { /* 已提示 */ }
+      } catch (e) {
+        /* 已提示 */
+      }
     }
   })
-}
-
-function practice(kpId, title) {
-  uni.navigateTo({ url: `/pages/practice/index?knowledgeId=${kpId}&title=${encodeURIComponent(title)}` })
 }
 </script>
 
 <template>
   <view class="page stack">
-    <view class="row between" style="padding: 4rpx 4rpx 0">
-      <view class="row" style="gap: 10rpx">
-        <text class="t-h2">错题本</text>
-        <text class="badge badge-danger">{{ list.length }}</text>
-      </view>
-      <text v-if="filter.document_id" class="section-action" @tap="clearFilter">清除筛选</text>
+    <view class="tabs">
+      <view
+        v-for="tab in typeTabs"
+        :key="tab.value"
+        class="tab"
+        :class="{ active: typeFilter === tab.value }"
+        @tap="typeFilter = tab.value"
+      >{{ tab.label }}</view>
     </view>
 
-    <view v-for="m in list" :key="m.answer_record_id" class="mistake-card">
-      <view class="row between">
-        <text class="badge badge-neutral">{{ typeText[m.question_type] || m.question_type }}</text>
-        <view class="row" style="gap: 8rpx">
-          <wd-icon name="refresh" size="26rpx" color="#dc2626" />
-          <text class="t-caption t-danger">错 {{ m.wrong_count }} 次</text>
-        </view>
-      </view>
-
-      <text class="q-text">{{ m.question_text }}</text>
-
-      <view class="answer-compare">
-        <view class="ac-row">
-          <view class="ac-dot wrong"><wd-icon name="close" size="22rpx" color="#dc2626" /></view>
-          <text class="t-small t-secondary">你的答案：{{ m.user_answer }}</text>
-        </view>
-        <view class="ac-row">
-          <view class="ac-dot right"><wd-icon name="check" size="22rpx" color="#059669" /></view>
-          <text class="t-small t-secondary">正确答案：{{ m.correct_answer }}</text>
-        </view>
-      </view>
-
-      <view class="row" style="gap: 16rpx; margin-top: 22rpx">
-        <button class="btn btn-danger btn-sm" @tap="remove(m.answer_record_id)">移除</button>
-        <button class="btn btn-primary btn-sm" @tap="practice(m.knowledge_point_id, m.knowledge_title)">重新练习</button>
-      </view>
+    <view v-if="kpFilter" class="filter-tip">
+      <text class="ellipsis">仅显示「{{ kpFilterTitle }}」的错题</text>
+      <text class="filter-clear" @tap="clearKpFilter">查看全部</text>
     </view>
 
-    <view v-if="!list.length" class="empty">
-      <wd-icon name="check-circle-filled" size="80rpx" color="#a7d9c9" />
-      <text>太棒了，当前没有错题</text>
+    <view v-if="loading && !list.length" class="card skeleton">
+      <view class="skeleton-line w80" />
+      <view class="skeleton-line w60" />
+      <view class="skeleton-line w90" />
+    </view>
+
+    <view v-else-if="!filtered.length" class="card empty">
+      <wd-icon name="check-circle" size="72rpx" color="#a7f3d0" />
+      <text>{{ list.length ? '该题型下暂无错题' : '还没有错题，继续保持' }}</text>
+      <button class="btn btn-ghost btn-sm" @tap="clearKpFilter" v-if="kpFilter">查看全部错题</button>
+    </view>
+
+    <view v-else class="stack">
+      <view v-for="item in filtered" :key="item.record_id" class="card mistake">
+        <view class="m-head">
+          <text class="badge">{{ typeText(item.question_type) }}</text>
+          <text class="badge badge-danger">错 {{ item.wrong_count }} 次</text>
+          <text class="m-time">{{ fromNow(item.last_answered_at) }}</text>
+        </view>
+
+        <view class="m-stem">{{ item.question_text }}</view>
+
+        <view class="m-kp">
+          <wd-icon name="flag" size="24rpx" color="#94a3b8" />
+          <text class="m-kp-text ellipsis">{{ item.knowledge_title || '知识点已删除' }}</text>
+        </view>
+
+        <view class="m-foot">
+          <view class="m-btn m-btn-primary" @tap="redo(item)">重新练习</view>
+          <view class="m-btn" @tap="remove(item)">移除</view>
+        </view>
+      </view>
     </view>
   </view>
 </template>
 
-<style scoped lang="scss">
-.mistake-card {
-  background: $bg-card;
-  border: 1rpx solid $border-light;
-  border-radius: $radius-lg;
-  padding: 26rpx 28rpx;
-  border-left: 6rpx solid $danger;
-}
-.q-text { display: block; font-size: $fs-body; line-height: 1.65; margin: 16rpx 0 18rpx; color: $text-main; }
-.answer-compare {
+<style scoped>
+.tabs {
   display: flex;
-  flex-direction: column;
-  gap: 10rpx;
-  background: $bg-muted;
-  border-radius: $radius-md;
-  padding: 18rpx 20rpx;
+  gap: 12rpx;
+  overflow-x: auto;
+  padding: 4rpx 2rpx;
 }
-.ac-row { display: flex; align-items: center; gap: 12rpx; }
-.ac-dot {
-  width: 34rpx;
-  height: 34rpx;
-  border-radius: $radius-pill;
+.tab {
+  flex-shrink: 0;
+  padding: 0 28rpx;
+  height: 64rpx;
+  line-height: 64rpx;
+  border-radius: 999rpx;
+  background: #ffffff;
+  border: 2rpx solid #e2eceb;
+  color: #64748b;
+  font-size: 24rpx;
+  font-weight: 600;
+}
+.tab.active {
+  background: #0f766e;
+  border-color: #0f766e;
+  color: #ffffff;
+}
+
+.filter-tip {
   display: flex;
   align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
+  justify-content: space-between;
+  padding: 16rpx 22rpx;
+  border-radius: 14rpx;
+  background: #f0fdfa;
+  border: 1rpx solid #ccfbf1;
+  font-size: 22rpx;
+  color: #0f766e;
 }
-.ac-dot.wrong { background: $danger-light; }
-.ac-dot.right { background: $success-light; }
+.filter-clear {
+  font-weight: 700;
+}
+
+.mistake {
+  padding: 24rpx 28rpx;
+}
+.m-head {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+}
+.m-time {
+  margin-left: auto;
+  font-size: 21rpx;
+  color: #b6c4c3;
+}
+.m-stem {
+  margin-top: 16rpx;
+  font-size: 28rpx;
+  font-weight: 600;
+  color: #134e4a;
+  line-height: 1.6;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.m-kp {
+  margin-top: 14rpx;
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+  min-width: 0;
+}
+.m-kp-text {
+  font-size: 22rpx;
+  color: #94a3b8;
+  max-width: 520rpx;
+}
+.m-foot {
+  margin-top: 20rpx;
+  padding-top: 18rpx;
+  border-top: 1rpx solid #edf2f2;
+  display: flex;
+  gap: 16rpx;
+  justify-content: flex-end;
+}
+.m-btn {
+  padding: 0 28rpx;
+  height: 64rpx;
+  line-height: 64rpx;
+  border-radius: 999rpx;
+  background: #f2f7f6;
+  color: #475569;
+  font-size: 23rpx;
+  font-weight: 600;
+}
+.m-btn-primary {
+  background: #e6f7f3;
+  color: #0f766e;
+}
+
+.skeleton-line {
+  height: 30rpx;
+  border-radius: 8rpx;
+  background: #eef4f3;
+  margin-bottom: 18rpx;
+}
+.w80 { width: 80%; }
+.w60 { width: 60%; }
+.w90 { width: 90%; }
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 20rpx;
+  padding: 88rpx 24rpx;
+  color: #94a3b8;
+  font-size: 26rpx;
+  text-align: center;
+}
 </style>

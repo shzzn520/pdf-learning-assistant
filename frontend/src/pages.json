@@ -5,9 +5,9 @@
     { "path": "pages/course/detail", "style": { "navigationBarTitleText": "课程详情" } },
     { "path": "pages/document/detail", "style": { "navigationBarTitleText": "文档详情" } },
     { "path": "pages/practice/index", "style": { "navigationBarTitleText": "智能练习" } },
-    { "path": "pages/mistakes/index", "style": { "navigationBarTitleText": "错题本" } },
-    { "path": "pages/review/index", "style": { "navigationBarTitleText": "今日复习" } },
-    { "path": "pages/profile/index", "style": { "navigationBarTitleText": "个人中心" } }
+    { "path": "pages/mistakes/index", "style": { "navigationBarTitleText": "错题本", "enablePullDownRefresh": true } },
+    { "path": "pages/review/index", "style": { "navigationBarTitleText": "今日复习", "enablePullDownRefresh": true } },
+    { "path": "pages/profile/index", "style": { "navigationBarTitleText": "个人中心", "enablePullDownRefresh": true } }
   ],
   "globalStyle": {
     "navigationBarBackgroundColor": "#0F766E",

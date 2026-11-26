@@ -1,10 +1,15 @@
-// 页面统一从本模块调用 API，不直接拼地址。
-import { get, post, put, del } from './request'
-import { BASE_URL } from './config'
+/**
+ * 接口调用集中出口：页面只调用方法，不拼路径、不关心请求细节。
+ * 每个方法的返回即后端 data 字段，具体结构见 docs/API.md。
+ */
+import { get, post, put, del, upload } from './request'
 
 export const authApi = {
+  /** 测试登录：nickname → { token, user } */
   testLogin: (nickname) => post('/auth/test-login', { nickname }),
-  wechatLogin: (code) => post('/auth/wechat-login', { code })
+  /** 微信登录：code → { token, user } */
+  wechatLogin: (code, nickname, avatarUrl) =>
+    post('/auth/wechat-login', { code, nickname, avatar_url: avatarUrl })
 }
 
 export const courseApi = {
@@ -16,73 +21,47 @@ export const courseApi = {
 }
 
 export const documentApi = {
-  // file：小程序端为 chooseMessageFile 返回的本地路径；H5 端为原生 File 对象
-  upload: (courseId, file) => {
-    const token = uni.getStorageSync('token') || ''
-    const ok = (body) => {
-      if (body.code === 0) return body.data
-      uni.showToast({ title: body.message || '上传失败', icon: 'none' })
-      throw new Error(body.message || '上传失败')
-    }
-    // #ifdef H5
-    // H5：uni.uploadFile 不接受原生 File，直接用 fetch + FormData（后端字段 file / course_id 不变）
-    const form = new FormData()
-    form.append('file', file)
-    form.append('course_id', String(courseId))
-    // then 的第二个参数只捕获 fetch/解析阶段的网络错误，不会误吞业务错误
-    return fetch(BASE_URL + '/documents/upload', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}` },
-      body: form
-    }).then(r => r.json()).then(ok, () => {
-      uni.showToast({ title: '网络异常', icon: 'none' })
-      throw new Error('网络异常')
-    })
-    // #endif
-    // #ifndef H5
-    return new Promise((resolve, reject) => {
-      uni.uploadFile({
-        url: BASE_URL + '/documents/upload',
-        filePath: file,
-        name: 'file',
-        formData: { course_id: String(courseId) },
-        header: { Authorization: `Bearer ${token}` },
-        success: (res) => {
-          try {
-            const body = JSON.parse(res.data || '{}')
-            if (res.statusCode >= 200 && res.statusCode < 300) resolve(ok(body))
-            else { uni.showToast({ title: body.message || '上传失败', icon: 'none' }); reject(new Error(body.message)) }
-          } catch (e) { reject(e) }
-        },
-        fail: () => { uni.showToast({ title: '网络异常', icon: 'none' }); reject(new Error('网络异常')) }
-      })
-    })
-    // #endif
-  },
+  /**
+   * 上传并解析 PDF。
+   * 注意：解析失败时后端返回 200 + status='failed' + error_message，
+   * 页面要按 status 展示，而不是等 HTTP 报错。
+   */
+  upload: (courseId, filePath) =>
+    upload('/documents/upload', filePath, { course_id: String(courseId) }),
   detail: (id) => get(`/documents/${id}`),
   remove: (id) => del(`/documents/${id}`)
 }
 
 export const knowledgeApi = {
   list: (documentId) => get(`/documents/${documentId}/knowledge`),
-  favorite: (id, favorited) => post(`/knowledge/${id}/favorite`, { favorited }),
+  /** 收藏/取消收藏为同一接口，返回值 { knowledge_point_id, favorited } */
+  toggleFavorite: (id) => post(`/knowledge/${id}/favorite`),
+  /** 提问 → { answer, sources: [{ page_start, page_end }] } */
   ask: (id, question) => post(`/knowledge/${id}/ask`, { question })
 }
 
 export const questionApi = {
-  generate: (knowledgeId, data) => post(`/knowledge/${knowledgeId}/generate-questions`, data),
+  /** 生成题目 → { knowledge_point_id, count, questions }，questions 不含答案 */
+  generate: (knowledgeId, data) =>
+    post(`/knowledge/${knowledgeId}/generate-questions`, { knowledge_point_id: Number(knowledgeId), ...data }),
   list: (knowledgeId) => get(`/questions/${knowledgeId}`),
+  /** 提交答案 → { is_correct, correct_answer, explanation } */
   answer: (questionId, answer) => post(`/questions/${questionId}/answer`, { answer })
 }
 
 export const reviewApi = {
+  /** 今日任务 → { today, overdue, total } */
   today: () => get('/review/today'),
-  complete: (taskId, isCorrect) => post(`/review/${taskId}/complete`, { is_correct: isCorrect }),
+  /**
+   * 完成复习。result 只能是 know / unknown：
+   * know 记完成并按艾宾浩斯延长，unknown 记跳过并安排次日。
+   */
+  complete: (taskId, result = 'know') => post(`/review/${taskId}/complete`, { result }),
   mistakes: (params) => get('/mistakes', params),
   removeMistake: (recordId) => del(`/mistakes/${recordId}`)
 }
 
 export const statsApi = {
   summary: () => get('/statistics/summary'),
-  checkin: () => post('/checkin', {})
+  checkin: () => post('/checkin')
 }

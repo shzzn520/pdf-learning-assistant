@@ -60,28 +60,41 @@ def schedule_after_answer(user_id: int, kp_id: int, is_correct: bool) -> Optiona
 
 
 def today_tasks(user_id: int) -> Dict[str, List[dict]]:
-    """今日待复习 + 已逾期任务（含今天到期的都算今日）。"""
+    """今日待复习 + 已逾期任务 + 即将到期（未来 7 天）。
+
+    首次学习后任务按艾宾浩斯排到次日，因此「今日」为空是正常状态；
+    额外返回 upcoming，让前端能展示「明天/3 天后要复习什么」，
+    避免用户以为复习计划没有生效（AC-07 的可解释性）。
+    """
     now = utcnow()
     day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
     day_end = day_start + timedelta(days=1)
+    horizon = day_start + timedelta(days=7)
 
     tasks = db.session.execute(
         db.select(ReviewTask)
         .where(
             ReviewTask.user_id == user_id,
             ReviewTask.status == ReviewTask.STATUS_PENDING,
-            ReviewTask.due_at < day_end,
+            ReviewTask.due_at < horizon,
         )
         .order_by(ReviewTask.due_at.asc())
     ).scalars().all()
 
-    today, overdue = [], []
+    today, overdue, upcoming = [], [], []
     for task in tasks:
         if task.due_at < day_start:
             overdue.append(task.to_dict(overdue=True))
-        else:
+        elif task.due_at < day_end:
             today.append(task.to_dict(overdue=False))
-    return {"today": today, "overdue": overdue, "total": len(today) + len(overdue)}
+        else:
+            upcoming.append(task.to_dict(overdue=False))
+    return {
+        "today": today,
+        "overdue": overdue,
+        "upcoming": upcoming,
+        "total": len(today) + len(overdue),
+    }
 
 
 def complete_task(task_id: int, user_id: int, result: str = "know") -> dict:
