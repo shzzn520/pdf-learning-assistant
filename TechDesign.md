@@ -133,6 +133,12 @@ backend/
 - ease_factor DECIMAL
 - review_count INT
 
+### study_sessions 与 flashcards
+
+- study_sessions 增加 `session_type`，区分测验和主动回忆闪卡；练习状态用于恢复未完成任务。
+- flashcards 保存闪卡正面、答案和来源页码范围，答案仅在用户主动翻面后返回。
+- flashcard_reviews 保存用户是否回忆成功、信心度和作答时间；一组卡片完成后更新对应知识点的间隔复习任务。
+
 ### favorites
 
 - id BIGINT PK
@@ -207,11 +213,17 @@ backend/
 
 复习与统计：
 
+- `GET /api/v1/dashboard`
 - `GET /api/v1/review/today`
 - `POST /api/v1/review/{task_id}/complete`
 - `GET /api/v1/mistakes`
 - `GET /api/v1/statistics/summary`
 - `POST /api/v1/checkin`
+- `POST /api/v1/knowledge/{knowledge_id}/generate-flashcards`
+- `GET /api/v1/flashcards/{flashcard_id}/answer`
+- `POST /api/v1/flashcards/{flashcard_id}/review`
+- `POST /api/v1/knowledge/{knowledge_id}/ask`
+- `POST /api/v1/users/me/notes`
 
 ## 8. 复习算法
 
