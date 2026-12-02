@@ -1,4 +1,5 @@
 # PDF 智能学习助手
+浏览器输入"http://8.148.72.215/"能直接访问,已放入云服务器
 
 微信小程序：上传课程资料，后端解析并调用 AI 生成知识点、题目、解析、复习任务与问答。
 基于 Flask + MySQL + PyMuPDF + OpenAI-compatible API（支持 Mock），前端 Vue3 + uni-app + TypeScript + Wot Design Uni。
