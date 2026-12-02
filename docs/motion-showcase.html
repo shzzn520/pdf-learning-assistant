@@ -1,0 +1,521 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>动效全集演示</title>
+<style>
+  :root {
+    --primary: #0F766E;
+    --primary-dark: #0B5A54;
+    --accent: #EA580C;
+    --bg: #F4F8F7;
+    --card: #FFFFFF;
+    --text: #14302D;
+    --muted: #6B8280;
+    --border: #E3EDEB;
+    --radius: 14px;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0;
+    padding: 26px 16px 64px;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.5;
+  }
+  .wrap { max-width: 440px; margin: 0 auto; }
+
+  header { margin-bottom: 22px; }
+  h1 { font-size: 20px; font-weight: 600; margin: 0 0 6px; letter-spacing: -0.01em; }
+  header p { font-size: 13px; color: var(--muted); margin: 0; }
+
+  section { margin-bottom: 26px; }
+  h2 {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--muted);
+    margin: 0 0 10px;
+    padding-left: 2px;
+    letter-spacing: 0.02em;
+  }
+
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 18px;
+  }
+  .caption { font-size: 12px; color: var(--muted); margin: 14px 0 0; }
+  .caption:first-child { margin-top: 0; }
+
+  /* ---------- 通用按钮 ---------- */
+  .btn {
+    position: relative;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 50px;
+    border: none;
+    border-radius: 10px;
+    background: var(--primary);
+    color: #fff;
+    font-size: 15px;
+    font-weight: 600;
+    font-family: inherit;
+    cursor: pointer;
+    transition: transform 260ms cubic-bezier(.34, 1.56, .64, 1), opacity 160ms ease;
+  }
+  .btn:active { transform: scale(0.94); transition-duration: 90ms; }
+  .btn.ghost { background: #fff; color: var(--primary); box-shadow: inset 0 0 0 2px var(--primary); }
+  .btn.small { height: 40px; font-size: 13px; border-radius: 8px; }
+
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+
+  /* ---------- 1. 入场：上浮淡入 ---------- */
+  .stage { display: flex; flex-direction: column; gap: 10px; }
+  .stage-item {
+    background: var(--bg);
+    border-radius: 10px;
+    padding: 14px 16px;
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .stage-item.hero {
+    background: var(--primary);
+    color: #fff;
+    font-size: 15px;
+    font-weight: 600;
+    padding: 20px 18px;
+  }
+  .stage-item b { color: var(--text); font-size: 17px; }
+  .stage-item.hero b { color: #fff; }
+
+  /* 重播时用 reflow 重新触发 */
+  .enter { animation: enter-up 900ms cubic-bezier(.22, 1, .36, 1) both; }
+  @keyframes enter-up {
+    0%   { opacity: 0; transform: translateY(24px); }
+    100% { opacity: 1; transform: translateY(0); }
+  }
+  .enter.d1 { animation-delay: 80ms; }
+  .enter.d2 { animation-delay: 160ms; }
+  .enter.d3 { animation-delay: 240ms; }
+  .enter.d4 { animation-delay: 320ms; }
+
+  /* ---------- 2. 涟漪 ---------- */
+  .ripple {
+    position: absolute;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.55);
+    transform: scale(0);
+    opacity: 0.8;
+    pointer-events: none;
+    animation: ripple-out 900ms cubic-bezier(.22, 1, .36, 1) both;
+  }
+  .ghost .ripple { background: rgba(15, 118, 110, 0.28); }
+  @keyframes ripple-out {
+    0%   { transform: scale(0); opacity: 0.8; }
+    100% { transform: scale(1); opacity: 0; }
+  }
+
+  /* ---------- 3. 火花 ---------- */
+  .spark-layer {
+    position: absolute; left: 50%; top: 50%;
+    width: 0; height: 0; pointer-events: none;
+  }
+  .spark-arm {
+    position: absolute; left: 0; top: 0;
+    width: 0; height: 0;
+    transform-origin: 0 0;
+  }
+  .spark-core {
+    position: absolute; left: 0; top: -2px;
+    width: 16px; height: 4px;
+    border-radius: 99px;
+    background: #fff;
+    transform-origin: 0 50%;
+    animation: spark-out 750ms cubic-bezier(.22, 1, .36, 1) both;
+  }
+  @keyframes spark-out {
+    0%   { opacity: 0; transform: translateX(6px) scaleX(1); }
+    20%  { opacity: 1; }
+    60%  { opacity: 0.85; }
+    100% { opacity: 0; transform: translateX(46px) scaleX(0.18); }
+  }
+
+  /* ---------- 4. 环形波 ---------- */
+  .ring-layer {
+    position: absolute; left: 50%; top: 50%;
+    width: 0; height: 0; pointer-events: none;
+  }
+  .ring {
+    position: absolute;
+    width: 40px; height: 40px;
+    margin: -20px 0 0 -20px;
+    border: 2px solid rgba(255, 255, 255, 0.85);
+    border-radius: 50%;
+    animation: ring-out 1000ms cubic-bezier(.22, 1, .36, 1) both;
+  }
+  @keyframes ring-out {
+    0%   { transform: scale(0.2); opacity: 0.9; }
+    100% { transform: scale(1.6); opacity: 0; }
+  }
+
+  /* ---------- 5. 粒子 ---------- */
+  .particle-layer {
+    position: absolute; left: 50%; top: 50%;
+    width: 0; height: 0; pointer-events: none;
+  }
+  .particle {
+    position: absolute;
+    width: 6px; height: 6px;
+    margin: -3px 0 0 -3px;
+    border-radius: 50%;
+    background: #fff;
+    animation: particle-out 800ms cubic-bezier(.22, 1, .36, 1) both;
+  }
+  @keyframes particle-out {
+    0%   { transform: translate(0, 0) scale(1); opacity: 1; }
+    100% { transform: translate(var(--dx), var(--dy)) scale(0.2); opacity: 0; }
+  }
+
+  /* ---------- 6. 光晕 ---------- */
+  .glow-btn { overflow: visible; }
+  .glow-ring {
+    position: absolute; inset: 0;
+    border-radius: 10px;
+    pointer-events: none;
+    animation: glow-out 800ms ease-out both;
+  }
+  @keyframes glow-out {
+    0%   { box-shadow: 0 0 0 0 rgba(15, 118, 110, 0.55); opacity: 1; }
+    100% { box-shadow: 0 0 0 20px rgba(15, 118, 110, 0); opacity: 1; }
+  }
+
+  /* ---------- 7. 抖动 ---------- */
+  .shake { animation: shake 420ms cubic-bezier(.36, .07, .19, .97) both; }
+  @keyframes shake {
+    0%, 100% { transform: translateX(0); }
+    15% { transform: translateX(-6px); }
+    30% { transform: translateX(5px); }
+    45% { transform: translateX(-4px); }
+    60% { transform: translateX(3px); }
+    80% { transform: translateX(-2px); }
+  }
+
+  /* ---------- 8. 骨架屏 ---------- */
+  .skeleton { display: flex; flex-direction: column; gap: 8px; }
+  .sk-line {
+    height: 12px;
+    border-radius: 6px;
+    background: linear-gradient(90deg, #EEF3F2 25%, #E2EAE9 37%, #EEF3F2 63%);
+    background-size: 400% 100%;
+    animation: shimmer 1.4s ease infinite;
+  }
+  .sk-line.w80 { width: 80%; }
+  .sk-line.w55 { width: 55%; }
+  @keyframes shimmer {
+    0% { background-position: 100% 0; }
+    100% { background-position: 0 0; }
+  }
+
+  /* ---------- 9. 进度条 ---------- */
+  .track {
+    height: 8px; border-radius: 99px;
+    background: #E7EFEE; overflow: hidden;
+  }
+  .fill {
+    height: 100%; width: 0; border-radius: 99px;
+    background: var(--primary);
+    transition: width 1200ms cubic-bezier(.22, 1, .36, 1);
+  }
+
+  /* ---------- 10. 光泽扫过 ---------- */
+  .shine { position: relative; overflow: hidden; }
+  .shine::after {
+    content: "";
+    position: absolute; top: 0; left: -60%;
+    width: 40%; height: 100%;
+    background: linear-gradient(100deg, transparent, rgba(255,255,255,.55), transparent);
+    transform: skewX(-18deg);
+    pointer-events: none;
+  }
+  .shine.run::after { animation: shine-sweep 1100ms ease-out both; }
+  @keyframes shine-sweep {
+    0%   { left: -60%; }
+    100% { left: 130%; }
+  }
+
+  /* ---------- 11. 逐字渐显 ---------- */
+  .reveal-line { font-size: 20px; font-weight: 600; letter-spacing: -0.01em; min-height: 30px; }
+  .reveal-line span {
+    display: inline-block;
+    opacity: 0;
+    filter: blur(10px);
+    transform: translateY(8px);
+    animation: reveal-in 700ms cubic-bezier(.22, 1, .36, 1) both;
+  }
+  @keyframes reveal-in {
+    0%   { opacity: 0; filter: blur(10px); transform: translateY(8px); }
+    100% { opacity: 1; filter: blur(0); transform: translateY(0); }
+  }
+
+  /* ---------- 12. 数字滚动 ---------- */
+  .num {
+    font-size: 34px; font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--primary);
+  }
+  .num-label { font-size: 12px; color: var(--muted); margin-bottom: 2px; }
+
+  .row-between { display: flex; align-items: center; justify-content: space-between; }
+  .mt12 { margin-top: 12px; }
+  .mt16 { margin-top: 16px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <h1>动效全集演示</h1>
+    <p>12 种效果 · 点击按钮或观察自动播放的那几个</p>
+  </header>
+
+  <section>
+    <h2>一、入场动画（进入页面时）</h2>
+    <div class="card">
+      <div class="stage" id="stage">
+        <div class="stage-item hero enter">今日待复习 <b>12</b> 项</div>
+        <div class="stage-item enter d1">连续打卡 <b>6</b> 天</div>
+        <div class="stage-item enter d2">累计练习 <b>148</b> 次</div>
+        <div class="stage-item enter d3">正确率 <b>82%</b></div>
+      </div>
+      <button class="btn small mt16" id="replayEnter">重播入场</button>
+      <p class="caption">每块依次延迟 80ms 上浮 24px 并淡入，时长 900ms，先快后慢。</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>二、点击反馈（需要点一下）</h2>
+    <div class="card">
+      <div class="grid">
+        <button class="btn" data-fx="ripple">涟漪</button>
+        <button class="btn" data-fx="spark">火花</button>
+        <button class="btn" data-fx="ring">环形波</button>
+        <button class="btn" data-fx="particle">粒子爆发</button>
+        <button class="btn glow-btn" data-fx="glow">光晕脉冲</button>
+        <button class="btn ghost" data-fx="shake">抖动警示</button>
+      </div>
+      <p class="caption">所有按钮都带按压回弹：按下 90ms 缩到 0.94，松手 260ms 弹回并轻微过冲。</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>三、循环与状态</h2>
+    <div class="card">
+      <p class="caption" style="margin:0 0 10px">骨架屏加载</p>
+      <div class="skeleton">
+        <div class="sk-line w80"></div>
+        <div class="sk-line"></div>
+        <div class="sk-line w55"></div>
+      </div>
+
+      <p class="caption">进度条增长</p>
+      <div class="track"><div class="fill" id="fill"></div></div>
+      <button class="btn small mt12" id="runProgress">重新填充</button>
+
+      <p class="caption">光泽扫过</p>
+      <button class="btn glow-btn shine" id="runShine">扫一次光</button>
+    </div>
+  </section>
+
+  <section>
+    <h2>四、文字与数字</h2>
+    <div class="card">
+      <p class="caption" style="margin:0 0 8px">逐字模糊渐显</p>
+      <div class="reveal-line" id="revealLine"></div>
+      <button class="btn small mt12" id="runReveal">重播文字</button>
+
+      <p class="caption">数字滚动</p>
+      <div class="num-label">今日待复习</div>
+      <div class="row-between">
+        <span class="num" id="num">0</span>
+        <button class="btn small ghost" id="runNum" style="width:auto;padding:0 18px">重播数字</button>
+      </div>
+    </div>
+  </section>
+
+</div>
+
+<script>
+  /* ========== 入场动画重播 ========== */
+  const stage = document.getElementById('stage');
+  const enterCls = ['enter', 'enter d1', 'enter d2', 'enter d3', 'enter d4'];
+
+  function replayEnter() {
+    const items = Array.from(stage.children);
+    items.forEach(function (el) { el.className = el.className.replace(/\benter\b|\bd[1-4]\b/g, '').trim(); });
+    void stage.offsetWidth; /* 强制 reflow，动画才会重跑 */
+    items.forEach(function (el, i) {
+      el.classList.add('enter');
+      if (i > 0) el.classList.add('d' + i);
+    });
+  }
+  document.getElementById('replayEnter').addEventListener('click', replayEnter);
+
+  /* ========== 点击效果 ========== */
+  function centerOf(btn) {
+    const r = btn.getBoundingClientRect();
+    return { r: r, cx: r.width / 2, cy: r.height / 2 };
+  }
+
+  function makeRipple(btn, e) {
+    const r = btn.getBoundingClientRect();
+    const d = Math.max(r.width, r.height) * 2;
+    const span = document.createElement('span');
+    span.className = 'ripple';
+    span.style.width = span.style.height = d + 'px';
+    span.style.left = (e.clientX - r.left - d / 2) + 'px';
+    span.style.top = (e.clientY - r.top - d / 2) + 'px';
+    btn.appendChild(span);
+    setTimeout(function () { span.remove(); }, 1000);
+  }
+
+  function makeSpark(btn) {
+    const layer = document.createElement('div');
+    layer.className = 'spark-layer';
+    for (let i = 0; i < 8; i++) {
+      const arm = document.createElement('div');
+      arm.className = 'spark-arm';
+      arm.style.transform = 'rotate(' + i * 45 + 'deg)';
+      const core = document.createElement('i');
+      core.className = 'spark-core';
+      arm.appendChild(core);
+      layer.appendChild(arm);
+    }
+    btn.appendChild(layer);
+    setTimeout(function () { layer.remove(); }, 850);
+  }
+
+  function makeRing(btn) {
+    const layer = document.createElement('div');
+    layer.className = 'ring-layer';
+    for (let i = 0; i < 3; i++) {
+      const ring = document.createElement('span');
+      ring.className = 'ring';
+      ring.style.animationDelay = i * 140 + 'ms';
+      layer.appendChild(ring);
+    }
+    btn.appendChild(layer);
+    setTimeout(function () { layer.remove(); }, 1300);
+  }
+
+  function makeParticle(btn) {
+    const layer = document.createElement('div');
+    layer.className = 'particle-layer';
+    for (let i = 0; i < 14; i++) {
+      const angle = (Math.PI * 2 * i) / 14 + (Math.random() - 0.5) * 0.5;
+      const dist = 34 + Math.random() * 36;
+      const p = document.createElement('span');
+      p.className = 'particle';
+      p.style.setProperty('--dx', (Math.cos(angle) * dist).toFixed(1) + 'px');
+      p.style.setProperty('--dy', (Math.sin(angle) * dist).toFixed(1) + 'px');
+      p.style.animationDelay = (Math.random() * 80).toFixed(0) + 'ms';
+      const s = 4 + Math.random() * 4;
+      p.style.width = p.style.height = s + 'px';
+      p.style.margin = (-s / 2) + 'px 0 0 ' + (-s / 2) + 'px';
+      layer.appendChild(p);
+    }
+    btn.appendChild(layer);
+    setTimeout(function () { layer.remove(); }, 950);
+  }
+
+  function makeGlow(btn) {
+    const ring = document.createElement('div');
+    ring.className = 'glow-ring';
+    ring.style.background = 'transparent';
+    btn.appendChild(ring);
+    setTimeout(function () { ring.remove(); }, 900);
+  }
+
+  function makeShake(btn) {
+    btn.classList.remove('shake');
+    void btn.offsetWidth;
+    btn.classList.add('shake');
+    setTimeout(function () { btn.classList.remove('shake'); }, 500);
+  }
+
+  document.querySelectorAll('[data-fx]').forEach(function (btn) {
+    btn.addEventListener('pointerdown', function (e) {
+      const fx = btn.dataset.fx;
+      if (fx === 'ripple') makeRipple(btn, e);
+      else if (fx === 'spark') makeSpark(btn);
+      else if (fx === 'ring') makeRing(btn);
+      else if (fx === 'particle') makeParticle(btn);
+      else if (fx === 'glow') makeGlow(btn);
+      else if (fx === 'shake') makeShake(btn);
+    });
+  });
+
+  /* ========== 进度条 ========== */
+  const fill = document.getElementById('fill');
+  function runProgress() {
+    fill.style.transition = 'none';
+    fill.style.width = '0';
+    void fill.offsetWidth;
+    fill.style.transition = 'width 1200ms cubic-bezier(.22, 1, .36, 1)';
+    fill.style.width = '72%';
+  }
+  document.getElementById('runProgress').addEventListener('click', runProgress);
+
+  /* ========== 光泽扫过 ========== */
+  const shineBtn = document.getElementById('runShine');
+  shineBtn.addEventListener('click', function () {
+    shineBtn.classList.remove('run');
+    void shineBtn.offsetWidth;
+    shineBtn.classList.add('run');
+  });
+
+  /* ========== 逐字渐显 ========== */
+  const revealLine = document.getElementById('revealLine');
+  const revealText = 'PDF 智能学习助手';
+
+  function runReveal() {
+    revealLine.innerHTML = '';
+    Array.from(revealText).forEach(function (ch, i) {
+      const span = document.createElement('span');
+      span.textContent = ch === ' ' ? '\u00a0' : ch;
+      span.style.animationDelay = i * 70 + 'ms';
+      revealLine.appendChild(span);
+    });
+  }
+  document.getElementById('runReveal').addEventListener('click', runReveal);
+
+  /* ========== 数字滚动 ========== */
+  const numEl = document.getElementById('num');
+  function runNum() {
+    const to = 12;
+    const total = 1400;
+    const t0 = performance.now();
+    function frame(t) {
+      const p = Math.min(1, (t - t0) / total);
+      const e = 1 - Math.pow(2, -10 * p); /* expo ease-out */
+      numEl.textContent = Math.round(to * (p >= 1 ? 1 : e));
+      if (p < 1) requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+  }
+  document.getElementById('runNum').addEventListener('click', runNum);
+
+  /* 首次进入自动跑一遍 */
+  window.addEventListener('load', function () {
+    setTimeout(runReveal, 200);
+    setTimeout(runNum, 400);
+    setTimeout(runProgress, 600);
+  });
+</script>
+</body>
+</html>

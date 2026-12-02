@@ -1,0 +1,216 @@
+/**
+ * 接口调用集中出口：页面只调用方法，不拼路径、不关心请求细节。
+ * 每个方法的返回即后端 data 字段，类型见 src/types/api.ts。
+ */
+import { get, post, put, del, upload } from './request'
+import type {
+  AnswerResult,
+  AskResult,
+  ChatConversation,
+  ChatHistory,
+  ChatMessage,
+  ChatStartResult,
+  CheckinResult,
+  Course,
+  CourseDetail,
+  Difficulty,
+  DocumentDetail,
+  DocumentNote,
+  FavoriteResult,
+  Flashcard,
+  Friend,
+  FriendAddResult,
+  FriendCandidate,
+  FriendRequest,
+  Leaderboard,
+  FlashcardList,
+  FlashcardRating,
+  FocusSummary,
+  GenerateResult,
+  LearningGraph,
+  KnowledgePoint,
+  LoginData,
+  MockExam,
+  Mistake,
+  NotifyLedger,
+  NotifyOffResult,
+  NotifySendResult,
+  NotifyStatus,
+  PointsSummary,
+  Question,
+  QuestionType,
+  ReviewCompleteResult,
+  ReviewResult,
+  ReviewToday,
+  StatsSummary,
+  TutorSession,
+  UploadResult
+} from '../types/api'
+
+export const authApi = {
+  /** 测试登录：nickname → { token, user } */
+  testLogin: (nickname: string) => post<LoginData>('/auth/test-login', { nickname }),
+  /** 微信登录：code → { token, user } */
+  wechatLogin: (code: string, nickname?: string, avatarUrl?: string) =>
+    post<LoginData>('/auth/wechat-login', { code, nickname, avatar_url: avatarUrl })
+}
+
+export const courseApi = {
+  list: () => get<Course[]>('/courses'),
+  create: (data: { name: string; description?: string }) => post<Course>('/courses', data),
+  detail: (id: number) => get<CourseDetail>(`/courses/${id}`),
+  update: (id: number, data: { name?: string; description?: string }) =>
+    put<Course>(`/courses/${id}`, data),
+  remove: (id: number) => del<{ id: number; deleted_documents: number }>(`/courses/${id}`)
+}
+
+export const documentApi = {
+  /**
+   * 上传并解析文档（PDF / Word / Markdown / 纯文本 / 图片）。
+   * 注意：解析失败时后端返回 200 + status='failed' + error_message，
+   * 页面要按 status 展示，而不是等 HTTP 报错。
+   */
+  upload: (courseId: number, filePath: string) =>
+    upload<UploadResult>('/documents/upload', filePath, { course_id: String(courseId) }),
+  /** 粘贴纯文本直接建档并抽取知识点（不落盘文件） */
+  createFromText: (courseId: number, content: string) =>
+    post<UploadResult>('/documents/text', { course_id: courseId, content }),
+  detail: (id: number) => get<DocumentDetail>(`/documents/${id}`),
+  notes: (id: number) => get<DocumentNote[]>(`/documents/${id}/notes`),
+  createNote: (id: number, data: { content: string; page_start: number; page_end?: number; quote?: string }) =>
+    post<DocumentNote>(`/documents/${id}/notes`, data),
+  updateNote: (
+    documentId: number,
+    noteId: number,
+    data: { content: string; page_start: number; page_end?: number; quote?: string }
+  ) => put<DocumentNote>(`/documents/${documentId}/notes/${noteId}`, data),
+  removeNote: (documentId: number, noteId: number) =>
+    del<{ id: number; deleted: boolean }>(`/documents/${documentId}/notes/${noteId}`),
+  remove: (id: number) => del<{ id: number; deleted: boolean }>(`/documents/${id}`)
+}
+
+export const knowledgeApi = {
+  list: (documentId: number) => get<KnowledgePoint[]>(`/documents/${documentId}/knowledge`),
+  /** 收藏/取消收藏为同一接口，返回值即最终状态 */
+  toggleFavorite: (id: number) => post<FavoriteResult>(`/knowledge/${id}/favorite`),
+  /** 提问 → { answer, sources: [{ page_start, page_end }] } */
+  ask: (id: number, question: string) => post<AskResult>(`/knowledge/${id}/ask`, { question })
+}
+
+/** 生成题目入参：题量 1~50、题型非空（spec 4） */
+export interface GenerateParams {
+  count: number
+  difficulty: Difficulty
+  types: QuestionType[]
+}
+
+export const questionApi = {
+  /** 生成题目 → questions 不含答案 */
+  generate: (knowledgeId: number, data: GenerateParams) =>
+    post<GenerateResult>(`/knowledge/${knowledgeId}/generate-questions`, {
+      knowledge_point_id: knowledgeId,
+      ...data
+    }),
+  list: (knowledgeId: number) => get<Question[]>(`/questions/${knowledgeId}`),
+  /** 提交答案 → { is_correct, correct_answer, explanation } */
+  answer: (questionId: number, answer: string) =>
+    post<AnswerResult>(`/questions/${questionId}/answer`, { answer })
+}
+
+export interface MistakeQuery {
+  course_id?: number
+  knowledge_point_id?: number
+}
+
+export const reviewApi = {
+  /** 今日任务 → { today, overdue, upcoming, total } */
+  today: () => get<ReviewToday>('/review/today'),
+  /**
+   * 完成复习。result 只能是 know / unknown：
+   * know 记完成并按艾宾浩斯延长，unknown 记跳过并安排次日。
+   */
+  complete: (taskId: number, result: ReviewResult = 'know') =>
+    post<ReviewCompleteResult>(`/review/${taskId}/complete`, { result }),
+  mistakes: (params: MistakeQuery = {}) => get<Mistake[]>('/mistakes', params),
+  removeMistake: (recordId: number) =>
+    del<{ record_id: number; removed: boolean }>(`/mistakes/${recordId}`)
+}
+
+export const statsApi = {
+  summary: () => get<StatsSummary>('/statistics/summary'),
+  checkin: () => post<CheckinResult>('/checkin')
+}
+
+export const studyApi = {
+  flashcards: (courseId: number) => get<FlashcardList>(`/courses/${courseId}/flashcards`),
+  reviewFlashcard: (cardId: number, rating: FlashcardRating) =>
+    post<Flashcard>(`/flashcards/${cardId}/review`, { rating }),
+  graph: (courseId: number) =>
+    get<LearningGraph>(`/courses/${courseId}/learning-graph`),
+  createExam: (
+    courseId: number,
+    data: { count: number; duration_minutes: number; difficulty: Difficulty; types: QuestionType[] }
+  ) => post<MockExam>(`/courses/${courseId}/mock-exams`, { course_id: courseId, ...data }),
+  exam: (examId: number) => get<MockExam>(`/mock-exams/${examId}`),
+  submitExam: (examId: number, answers: Array<{ question_id: number; answer: string }>) =>
+    post<MockExam>(`/mock-exams/${examId}/submit`, { answers }),
+  createTutorSession: (knowledgeId: number) =>
+    post<TutorSession>(`/knowledge/${knowledgeId}/tutor-sessions`, {
+      knowledge_point_id: knowledgeId
+    }),
+  tutorSession: (sessionId: number) => get<TutorSession>(`/tutor-sessions/${sessionId}`),
+  sendTutorMessage: (sessionId: number, message: string) =>
+    post<{ user_message: string; reply: string; session: TutorSession }>(
+      `/tutor-sessions/${sessionId}/messages`,
+      { message }
+    ),
+  focusSummary: () => get<FocusSummary>('/focus'),
+  startFocus: (plannedMinutes: 15 | 25 | 45) =>
+    post<FocusSummary>('/focus', { planned_minutes: plannedMinutes }),
+  finishFocus: (sessionId: number) =>
+    post<FocusSummary>(`/focus/${sessionId}/finish`)
+}
+
+/** 学习与社交激励：积分流水、好友管理、排行榜 */
+export const socialApi = {
+  /** silent=true 时积分接口失败不弹提示，调用方自行兜底（老环境可能缺 /points） */
+  points: (silent = false) => get<PointsSummary>('/points', undefined, { silent }),
+  friends: () => get<Friend[]>('/friends'),
+  /** 待确认的好友申请 */
+  friendRequests: () => get<FriendRequest[]>('/friends/requests'),
+  addFriend: (data: { friend_id?: number; nickname?: string }) =>
+    post<FriendAddResult>('/friends', data),
+  acceptFriend: (friendId: number) =>
+    post<FriendAddResult>(`/friends/${friendId}/accept`),
+  rejectFriend: (friendId: number) =>
+    post<{ user_id: number; removed: number }>(`/friends/${friendId}/reject`),
+  removeFriend: (friendId: number) =>
+    del<{ friend_id: number; removed: number }>(`/friends/${friendId}`),
+  searchUsers: (keyword: string) =>
+    get<FriendCandidate[]>('/friends/search', { keyword }),
+  leaderboard: () => get<Leaderboard>('/leaderboard')
+}
+
+/** 订阅消息：状态、开启、关闭、立即下发（联调） */
+export const notificationApi = {
+  status: () => get<NotifyStatus>('/notifications/status'),
+  subscribe: () => post<NotifyLedger>('/notifications/subscribe'),
+  unsubscribe: () => post<NotifyOffResult>('/notifications/unsubscribe'),
+  sendNow: () => post<NotifySendResult>('/notifications/send-now')
+}
+
+/** 好友聊天：会话列表、发起会话、收发消息 */
+export const chatApi = {
+  /** 我的会话列表（含未读数） */
+  conversations: () => get<ChatConversation[]>('/chat/conversations'),
+  /** 确保与某好友的会话存在，返回会话 ID */
+  start: (peerId: number) => post<ChatStartResult>('/chat/start', { peer_id: peerId }),
+  /** 发送一条消息 */
+  send: (peerId: number, content: string) =>
+    post<ChatMessage>('/chat/messages', { peer_id: peerId, content }),
+  /** 拉取历史消息（读取后自动标记已读） */
+  history: (conversationId: number, limit = 50) =>
+    get<ChatHistory>(`/chat/messages/${conversationId}`, { limit }),
+  /** 我的总未读数 */
+  unread: () => get<{ unread: number }>('/chat/unread')
+}
