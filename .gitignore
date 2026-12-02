@@ -1,3 +1,20 @@
+# 本项目本地运行产物（AGENTS：不提交本地数据库文件、密钥、上传文件）
+backend/demo.db
+backend/demo.db.bak-*          # 答辩前备份的演示库，体积大且含本地数据
+backend/*.db
+backend/*.db.*
+backend/*.sqlite*
+backend/uploads/
+backend/uploads_test/
+backend/uploads_demo/
+frontend/unpackage/
+frontend/dist/
+frontend/node_modules/
+
+# 前端本地构建变量：含本机局域网 IP，换机器即失效，不入库（模板见 frontend/.env.example）
+frontend/.env.local
+frontend/.env.*.local
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]

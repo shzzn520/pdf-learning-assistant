@@ -1,0 +1,17 @@
+{
+  "name": "PDF智能学习助手",
+  "appid": "",
+  "description": "上传PDF，自动生成知识点、题目与复习任务",
+  "versionName": "1.0.0",
+  "versionCode": "100",
+  "mp-weixin": {
+    "appid": "wx28468c1b71960f58",
+    "setting": {
+      "urlCheck": false,
+      "es6": true,
+      "minified": true
+    },
+    "usingComponents": true,
+    "lazyCodeLoading": "requiredComponents"
+  }
+}

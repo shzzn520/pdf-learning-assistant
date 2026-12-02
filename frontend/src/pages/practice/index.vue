@@ -1,0 +1,621 @@
+<!-- 练习页（spec 3 练习页）：配置题量/难度/题型 → 逐题作答 → 展示对错、正确答案与解析并保存记录。 -->
+<script setup lang="ts">
+import { ref, computed } from 'vue'
+import { onLoad } from '@dcloudio/uni-app'
+import { questionApi } from '../../api'
+import { difficultyText, typeText } from '../../utils/format'
+import type { AnswerResult, Difficulty, Question, QuestionType } from '../../types/api'
+import CountUp from '../../components/animate/CountUp.vue'
+import FadeIn from '../../components/animate/FadeIn.vue'
+import TapRipple from '../../components/animate/TapRipple.vue'
+
+const knowledgeId = ref(null)
+const kpTitle = ref('')
+
+const mode = ref('config') // config | quiz | summary
+const config = ref<{ count: number; difficulty: Difficulty; types: QuestionType[] }>({
+  count: 10,
+  difficulty: 'medium',
+  types: ['single', 'multiple']
+})
+const countOptions = [5, 10, 15, 20]
+const difficultyOptions = [
+  { value: 'easy', label: '简单' },
+  { value: 'medium', label: '中等' },
+  { value: 'hard', label: '困难' }
+]
+const typeOptions = [
+  { value: 'single', label: '单选' },
+  { value: 'multiple', label: '多选' },
+  { value: 'boolean', label: '判断' },
+  { value: 'fill', label: '填空' }
+]
+
+const questions = ref<Question[]>([])
+const index = ref(0)
+const picked = ref<number[]>([]) // 单选/判断：单个下标；多选：下标数组
+const fillText = ref('')
+const feedback = ref<AnswerResult | null>(null)
+const submitting = ref(false)
+const starting = ref(false)
+const correctCount = ref(0)
+const answeredCount = ref(0)
+
+const current = computed(() => questions.value[index.value] || null)
+const type = computed(() => current.value?.question_type || 'single')
+const options = computed(() => current.value?.options || [])
+const isMultiple = computed(() => type.value === 'multiple')
+const isFill = computed(() => type.value === 'fill')
+const progress = computed(() =>
+  questions.value.length ? Math.round(((index.value + (feedback.value ? 1 : 0)) / questions.value.length) * 100) : 0
+)
+const accuracy = computed(() =>
+  answeredCount.value ? Math.round((correctCount.value / answeredCount.value) * 100) : 0
+)
+
+/**
+ * 选项视图：把字母、选中态、对错态在 JS 侧算好，
+ * 模板只做取值，避免把复杂表达式塞进小程序模板。
+ */
+const optionViews = computed(() =>
+  options.value.map((text, i) => {
+    const selected = picked.value.indexOf(i) >= 0
+    let state = ''
+    if (feedback.value && selected) state = feedback.value.is_correct ? 'correct' : 'wrong'
+    return {
+      index: i,
+      key: type.value === 'boolean' ? (i === 0 ? '对' : '错') : 'ABCDEFGH'[i],
+      text,
+      selected,
+      state
+    }
+  })
+)
+
+onLoad((options_: Record<string, string>) => {
+  knowledgeId.value = Number(options_.knowledgeId)
+  kpTitle.value = decodeURIComponent(options_.title || '知识点')
+  if (!knowledgeId.value) {
+    uni.showToast({ title: '请从文档详情选择知识点', icon: 'none' })
+  }
+})
+
+function toggleType(value: QuestionType): void {
+  const list = config.value.types
+  const at = list.indexOf(value)
+  if (at >= 0) {
+    if (list.length === 1) {
+      uni.showToast({ title: '至少保留一种题型', icon: 'none' })
+      return
+    }
+    list.splice(at, 1)
+  } else {
+    list.push(value)
+  }
+}
+
+async function start(): Promise<void> {
+  if (!knowledgeId.value) return
+  starting.value = true
+  try {
+    const data = await questionApi.generate(knowledgeId.value, {
+      count: config.value.count,
+      difficulty: config.value.difficulty,
+      types: config.value.types
+    })
+    const list = data.questions || []
+    if (!list.length) {
+      uni.showToast({ title: '没有生成题目，请调整配置再试', icon: 'none' })
+      return
+    }
+    questions.value = list
+    index.value = 0
+    correctCount.value = 0
+    answeredCount.value = 0
+    resetAnswer()
+    mode.value = 'quiz'
+  } catch (e) {
+    /* 已提示 */
+  } finally {
+    starting.value = false
+  }
+}
+
+function resetAnswer() {
+  picked.value = []
+  fillText.value = ''
+  feedback.value = null
+}
+
+function choose(index_: number): void {
+  if (feedback.value) return // 已作答不允许改选
+  if (isMultiple.value) {
+    const at = picked.value.indexOf(index_)
+    if (at >= 0) picked.value.splice(at, 1)
+    else picked.value.push(index_)
+  } else {
+    picked.value = [index_]
+  }
+}
+
+/** 组装提交值：单选传字母、多选传字母集合、判断传选项原文、填空传文本。 */
+function buildAnswer(): string {
+  if (isFill.value) return fillText.value.trim()
+  if (isMultiple.value) {
+    return picked.value
+      .slice()
+      .sort((a, b) => a - b)
+      .map((i) => 'ABCDEFGH'[i])
+      .join(',')
+  }
+  if (type.value === 'boolean') return options.value[picked.value[0]] || ''
+  return 'ABCDEFGH'[picked.value[0]] || ''
+}
+
+function canSubmit(): boolean {
+  if (isFill.value) return !!fillText.value.trim()
+  return picked.value.length > 0
+}
+
+async function submit(): Promise<void> {
+  if (!canSubmit() || submitting.value) return
+  submitting.value = true
+  try {
+    const data = await questionApi.answer(current.value.id, buildAnswer())
+    feedback.value = data
+    answeredCount.value += 1
+    if (data.is_correct) correctCount.value += 1
+  } catch (e) {
+    /* 已提示 */
+  } finally {
+    submitting.value = false
+  }
+}
+
+function next() {
+  if (index.value + 1 >= questions.value.length) {
+    mode.value = 'summary'
+    return
+  }
+  index.value += 1
+  resetAnswer()
+}
+
+function restart() {
+  mode.value = 'config'
+  questions.value = []
+  resetAnswer()
+}
+
+function goMistakes() {
+  try {
+    uni.setStorageSync('mistakes_filter', {
+      knowledge_point_id: knowledgeId.value,
+      title: kpTitle.value
+    })
+  } catch (e) {
+    /* 忽略 */
+  }
+  uni.switchTab({ url: '/pages/mistakes/index' })
+}
+
+function goBack() {
+  uni.navigateBack({ fail: () => uni.switchTab({ url: '/pages/index/index' }) })
+}
+</script>
+
+<template>
+  <view class="page stack">
+    <!-- 配置 -->
+    <template v-if="mode === 'config'">
+      <view class="card head">
+        <view class="head-label">练习知识点</view>
+        <view class="head-title">{{ kpTitle }}</view>
+      </view>
+
+      <view class="card">
+        <view class="group-title">题量</view>
+        <view class="chips">
+          <view
+            v-for="n in countOptions"
+            :key="n"
+            class="chip"
+            :class="{ active: config.count === n }"
+            @tap="config.count = n"
+          >{{ n }} 题</view>
+        </view>
+
+        <view class="group-title mt">难度</view>
+        <view class="chips">
+          <view
+            v-for="item in difficultyOptions"
+            :key="item.value"
+            class="chip"
+            :class="{ active: config.difficulty === item.value }"
+            @tap="config.difficulty = item.value"
+          >{{ item.label }}</view>
+        </view>
+
+        <view class="group-title mt">题型（可多选）</view>
+        <view class="chips">
+          <view
+            v-for="item in typeOptions"
+            :key="item.value"
+            class="chip"
+            :class="{ active: config.types.indexOf(item.value) >= 0 }"
+            @tap="toggleType(item.value)"
+          >{{ item.label }}</view>
+        </view>
+
+        <button class="btn btn-primary btn-block mt24" :disabled="starting" @tap="start">
+          {{ starting ? '生成中…' : '开始练习' }}
+        </button>
+        <view class="hint">题目由后端基于知识点原文生成，答案在提交后返回</view>
+      </view>
+    </template>
+
+    <!-- 答题 -->
+    <template v-else-if="mode === 'quiz' && current">
+      <view class="progress-wrap">
+        <view class="progress-bar">
+          <view class="progress-fill" :style="{ width: progress + '%' }" />
+        </view>
+        <view class="progress-text">{{ index + 1 }} / {{ questions.length }}</view>
+      </view>
+
+      <view class="card q-card">
+        <view class="q-tags">
+          <text class="badge">{{ typeText(current.question_type) }}</text>
+          <text class="badge badge-neutral">{{ difficultyText(current.difficulty) }}</text>
+        </view>
+        <view class="q-stem">{{ current.question_text }}</view>
+
+        <!-- 选择题 -->
+        <view v-if="!isFill" class="opts">
+          <view
+            v-for="opt in optionViews"
+            :key="opt.index"
+            class="opt"
+            :class="{ selected: opt.selected, correct: opt.state === 'correct', wrong: opt.state === 'wrong' }"
+            @tap="choose(opt.index)"
+          >
+            <view class="opt-key" :class="{ 'opt-key-on': opt.selected }">{{ opt.key }}</view>
+            <view class="opt-text">{{ opt.text }}</view>
+          </view>
+        </view>
+
+        <!-- 填空 -->
+        <input
+          v-else
+          v-model="fillText"
+          class="fill-input"
+          :disabled="!!feedback"
+          placeholder="请输入答案"
+          placeholder-class="field-ph"
+          confirm-type="done"
+        />
+
+        <!-- 判分反馈 -->
+        <FadeIn v-if="feedback">
+        <view class="feedback" :class="feedback.is_correct ? 'fb-ok' : 'fb-bad'">
+          <view class="fb-head">
+            <wd-icon :name="feedback.is_correct ? 'check-circle-filled' : 'error-circle'" size="32rpx"
+                     :color="feedback.is_correct ? '#059669' : '#dc2626'" />
+            <text class="fb-title">{{ feedback.is_correct ? '回答正确' : '回答错误' }}</text>
+          </view>
+          <view class="fb-line"><text class="fb-k">正确答案：</text>{{ feedback.correct_answer }}</view>
+          <view v-if="feedback.explanation" class="fb-line">
+            <text class="fb-k">解析：</text>{{ feedback.explanation }}
+          </view>
+        </view>
+        </FadeIn>
+
+        <TapRipple v-if="!feedback" class="btn-spark" variant="ring"
+                  :disabled="!canSubmit() || submitting">
+          <button class="btn btn-primary btn-block mt24" :disabled="!canSubmit() || submitting" @tap="submit">
+            {{ submitting ? '提交中…' : '提交答案' }}
+          </button>
+        </TapRipple>
+        <TapRipple v-else class="btn-spark">
+          <button class="btn btn-primary btn-block mt24" @tap="next">
+            {{ index + 1 >= questions.length ? '查看结果' : '下一题' }}
+          </button>
+        </TapRipple>
+      </view>
+    </template>
+
+    <!-- 结果 -->
+    <template v-else-if="mode === 'summary'">
+      <view class="card result-card">
+        <view class="result-label">本次练习完成</view>
+        <view class="result-rate">
+          <CountUp :to="accuracy" :duration="1.8" />
+          <text class="result-pct">%</text>
+        </view>
+        <view class="result-track">
+          <view class="result-track-fill" :style="{ width: accuracy + '%' }" />
+        </view>
+        <view class="result-desc">答对 {{ correctCount }} / {{ answeredCount }} 题</view>
+      </view>
+
+      <view class="grid-2">
+        <view class="stat-card">
+          <view class="stat-num">{{ answeredCount }}</view>
+          <view class="stat-label">作答题目</view>
+        </view>
+        <view class="stat-card">
+          <view class="stat-num">{{ answeredCount - correctCount }}</view>
+          <view class="stat-label">错题数</view>
+        </view>
+      </view>
+
+      <view class="card">
+        <button class="btn btn-primary btn-block" @tap="restart">再来一组</button>
+        <button class="btn btn-ghost btn-block mt16" @tap="goMistakes">查看错题本</button>
+        <button class="btn btn-ghost btn-block mt16" @tap="goBack">返回文档</button>
+      </view>
+    </template>
+
+    <view v-else class="card empty">
+      <wd-icon name="error-circle" size="64rpx" color="#c3d2d1" />
+      <text>缺少知识点参数，请从文档详情进入</text>
+      <button class="btn btn-ghost btn-sm" @tap="goBack">返回</button>
+    </view>
+  </view>
+</template>
+
+<style scoped lang="scss">
+.head {
+  padding: 26rpx 28rpx;
+  background: #f0fdfa;
+  border: 1rpx solid #ccfbf1;
+}
+.head-label {
+  font-size: 21rpx;
+  color: $primary;
+  font-weight: 700;
+  letter-spacing: 1rpx;
+}
+.head-title {
+  margin-top: 8rpx;
+  font-size: 30rpx;
+  font-weight: 600;
+  color: #134e4a;
+  line-height: 1.45;
+}
+.group-title {
+  font-size: 26rpx;
+  font-weight: 600;
+  color: $text-secondary;
+  margin-bottom: 16rpx;
+}
+.group-title.mt {
+  margin-top: 30rpx;
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16rpx;
+}
+.hint {
+  margin-top: 18rpx;
+  font-size: 21rpx;
+  color: $text-muted;
+  text-align: center;
+}
+.mt16 { margin-top: 16rpx; }
+.mt24 { margin-top: 28rpx; }
+
+/* 进度 */
+.progress-wrap {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+  padding: 0 4rpx;
+}
+.progress-bar {
+  flex: 1;
+  height: 12rpx;
+  border-radius: 999rpx;
+  background: $bg-muted;
+  overflow: hidden;
+}
+.progress-fill {
+  height: 100%;
+  border-radius: 999rpx;
+  background: linear-gradient(90deg, #14b8a6, $primary);
+  transition: width $dur-base $ease-out;
+}
+.progress-text {
+  font-size: 22rpx;
+  color: $text-muted;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 题目 */
+.q-card {
+  padding: 28rpx;
+}
+.q-tags {
+  display: flex;
+  gap: 12rpx;
+}
+.q-stem {
+  margin-top: 20rpx;
+  font-size: 31rpx;
+  font-weight: 600;
+  color: #134e4a;
+  line-height: 1.65;
+}
+.opts {
+  margin-top: 24rpx;
+  display: flex;
+  flex-direction: column;
+  gap: 16rpx;
+}
+.opt {
+  display: flex;
+  align-items: flex-start;
+  gap: 16rpx;
+  padding: 22rpx 20rpx;
+  border-radius: $radius-md;
+  border: 2rpx solid $border;
+  background: $bg-card;
+  transition: border-color $dur-fast $ease-out, background-color $dur-fast $ease-out,
+    transform $dur-instant $ease-out;
+}
+.opt.selected {
+  border-color: $primary;
+  background: $primary-lighter;
+}
+.opt.correct {
+  border-color: $success;
+  background: $success-light;
+}
+.opt.wrong {
+  border-color: $danger;
+  background: $danger-light;
+}
+.opt-key {
+  width: 48rpx;
+  height: 48rpx;
+  border-radius: 999rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 24rpx;
+  font-weight: 700;
+  color: $text-muted;
+  background: $bg-muted;
+  flex-shrink: 0;
+}
+.opt-key-on {
+  background: $primary;
+  color: #fff;
+}
+.opt-text {
+  flex: 1;
+  font-size: 27rpx;
+  color: #134e4a;
+  line-height: 1.55;
+  padding-top: 4rpx;
+}
+.fill-input {
+  margin-top: 24rpx;
+  height: 96rpx;
+  padding: 0 24rpx;
+  border-radius: $radius-md;
+  background: #f5faf9;
+  border: 2rpx solid #d7e5e4;
+  font-size: 28rpx;
+  color: #134e4a;
+  box-sizing: border-box;
+}
+.field-ph {
+  color: $text-muted;
+}
+
+/* 反馈 */
+.feedback {
+  margin-top: 24rpx;
+  padding: 22rpx;
+  border-radius: $radius-md;
+}
+.fb-ok {
+  background: #ecfdf5;
+  border: 1rpx solid #a7f3d0;
+}
+.fb-bad {
+  background: #fef2f2;
+  border: 1rpx solid #fecaca;
+}
+.fb-head {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+}
+.fb-title {
+  font-size: 27rpx;
+  font-weight: 700;
+  color: #134e4a;
+}
+.fb-line {
+  margin-top: 12rpx;
+  font-size: 25rpx;
+  color: #134e4a;
+  line-height: 1.65;
+}
+.fb-k {
+  font-weight: 600;
+  color: $text-secondary;
+}
+
+/* 结果 */
+.result-card {
+  text-align: center;
+  padding: 44rpx 28rpx;
+}
+.result-label {
+  font-size: 24rpx;
+  color: $text-muted;
+}
+.result-rate {
+  margin-top: 12rpx;
+  font-size: 96rpx;
+  font-weight: 700;
+  color: $primary;
+  line-height: 1;
+  letter-spacing: -2rpx;
+}
+.result-pct {
+  font-size: 36rpx;
+  margin-left: 4rpx;
+}
+.result-desc {
+  margin-top: 16rpx;
+  font-size: 25rpx;
+  color: $text-muted;
+}
+
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18rpx;
+  padding: 72rpx 24rpx;
+  color: $text-muted;
+  font-size: 26rpx;
+  text-align: center;
+}
+
+/* 选项卡按压：轻微缩放，不改变布局尺寸 */
+.opt:active { transform: scale(0.99); }
+
+/* 提交/下一题按钮的火花层撑满宽度 */
+.btn-spark { display: flex; width: 100%; }
+
+/* 结果页正确率进度条：让 96rpx 的大数字有「量的参照」 */
+.result-track {
+  margin: 24rpx auto 0;
+  width: 72%;
+  height: 10rpx;
+  border-radius: 999rpx;
+  background: $bg-muted;
+  overflow: hidden;
+}
+.result-track-fill {
+  height: 100%;
+  border-radius: 999rpx;
+  background: linear-gradient(90deg, #14b8a6, $primary);
+  transition: width $dur-slow $ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .opt,
+  .progress-fill,
+  .result-track-fill {
+    transition-duration: 1ms;
+  }
+  .opt:active { transform: none; }
+}
+</style>
