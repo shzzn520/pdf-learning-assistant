@@ -21,6 +21,10 @@ class ErrorCode:
     AI_FAILED = 1009         # 模型调用或输出校验失败
     FILE_TOO_LARGE = 1010    # 超过 20MB
     RECORD_NOT_FOUND = 1011  # 错题记录不存在
+    FRIEND_NOT_FOUND = 1012  # 要添加的用户不存在
+    ALREADY_FRIEND = 1013    # 已是好友 / 不能加自己
+    CHAT_NOT_FOUND = 1014    # 会话不存在
+    NOT_FRIENDS = 1015       # 对方不是好友，不能聊天
     INTERNAL = 1500          # 未预期异常（不泄露堆栈）
 
 

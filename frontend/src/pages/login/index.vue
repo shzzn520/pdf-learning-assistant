@@ -6,14 +6,18 @@ import { authApi } from '../../api'
 import { useUserStore } from '../../stores/user'
 import RevealText from '../../components/animate/RevealText.vue'
 import FadeIn from '../../components/animate/FadeIn.vue'
+import TapRipple from '../../components/animate/TapRipple.vue'
 import type { LoginData } from '../../types/api'
 
 const user = useUserStore()
 const nickname = ref('')
 const loading = ref(false)
 const wechatEnabled = ref(false)
+/** 每次 onShow 递增，驱动入场动画重播 */
+const pageTick = ref(0)
 
 onShow(() => {
+  pageTick.value++
   user.restore()
   // 已登录直接进首页，避免每次冷启动都停在登录页
   if (user.isLogin) {
@@ -79,12 +83,12 @@ function handleWechatLogin(): void {
         <wd-icon name="books" size="56rpx" color="#ffffff" />
       </view>
       <view class="brand-title">
-        <RevealText text="PDF 智能学习助手" :delay="50" />
+        <RevealText text="PDF 智能学习助手" :delay="110" :trigger="pageTick" />
       </view>
-      <view class="brand-sub">上传 PDF，自动生成知识点、题目与复习计划</view>
+      <view class="brand-sub">上传 PDF / Word / Markdown，自动生成知识点、题目与复习计划</view>
     </view>
 
-    <FadeIn :delay="120">
+    <FadeIn :delay="220" :trigger="pageTick">
       <view class="card login-card">
         <view class="label">昵称</view>
         <input
@@ -97,9 +101,11 @@ function handleWechatLogin(): void {
           confirm-type="done"
           @confirm="handleTestLogin"
         />
-        <button class="btn btn-primary btn-block login-btn" :disabled="loading" @tap="handleTestLogin">
-          {{ loading ? '登录中…' : '测试登录' }}
-        </button>
+        <TapRipple class="login-spark">
+          <button class="btn btn-primary btn-block login-btn" :disabled="loading" @tap="handleTestLogin">
+            {{ loading ? '登录中…' : '测试登录' }}
+          </button>
+        </TapRipple>
 
         <view v-if="wechatEnabled" class="wechat-wrap">
           <view class="divider-row"><text>或</text></view>
@@ -117,13 +123,13 @@ function handleWechatLogin(): void {
   </view>
 </template>
 
-<style scoped>
+<style scoped lang="scss">
 .login-page {
   display: flex;
   flex-direction: column;
   justify-content: center;
   padding: 0 40rpx 80rpx;
-  background: linear-gradient(180deg, #f0fdfa 0%, #e8f6f4 55%, #f0fdfa 100%);
+  background: linear-gradient(180deg, $primary-lighter 0%, $bg-page 55%, $primary-lighter 100%);
 }
 
 .brand {
@@ -139,20 +145,24 @@ function handleWechatLogin(): void {
   width: 128rpx;
   height: 128rpx;
   border-radius: 36rpx;
-  background: linear-gradient(135deg, #0f766e 0%, #115e59 100%);
-  box-shadow: 0 12rpx 32rpx rgba(15, 118, 110, 0.28);
+  background: linear-gradient(135deg, $primary 0%, $primary-strong 100%);
+  /* 双层阴影：近层投影 + 远层柔光，营造浮起感且无需额外元素 */
+  box-shadow: 0 12rpx 32rpx rgba(15, 118, 110, 0.28),
+    0 0 0 14rpx rgba(15, 118, 110, 0.06),
+    0 0 0 28rpx rgba(15, 118, 110, 0.03);
+  position: relative;
 }
 .brand-title {
   margin-top: 32rpx;
   font-size: 44rpx;
   font-weight: 700;
-  color: #134e4a;
+  color: $text-main;
   letter-spacing: -0.5rpx;
 }
 .brand-sub {
   margin-top: 12rpx;
   font-size: 26rpx;
-  color: #64748b;
+  color: $text-muted;
   text-align: center;
   line-height: 1.6;
   padding: 0 24rpx;
@@ -164,21 +174,21 @@ function handleWechatLogin(): void {
 .label {
   font-size: 26rpx;
   font-weight: 600;
-  color: #475569;
+  color: $text-secondary;
   margin-bottom: 12rpx;
 }
 .field {
   height: 96rpx;
   padding: 0 24rpx;
   border-radius: 16rpx;
-  background: #f5faf9;
-  border: 2rpx solid #d7e5e4;
+  background: $primary-lighter;
+  border: 2rpx solid $border;
   font-size: 30rpx;
-  color: #134e4a;
+  color: $text-main;
   box-sizing: border-box;
 }
 .field-ph {
-  color: #94a3b8;
+  color: $text-muted;
   font-size: 28rpx;
 }
 .login-btn {
@@ -191,7 +201,7 @@ function handleWechatLogin(): void {
   display: flex;
   align-items: center;
   gap: 16rpx;
-  color: #94a3b8;
+  color: $text-muted;
   font-size: 22rpx;
   margin-bottom: 24rpx;
 }
@@ -210,4 +220,7 @@ function handleWechatLogin(): void {
   align-items: center;
   gap: 8rpx;
 }
+
+/* 测试登录按钮的火花层需要撑满卡片宽度 */
+.login-spark { display: flex; width: 100%; }
 </style>

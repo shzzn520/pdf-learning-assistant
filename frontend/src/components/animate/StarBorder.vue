@@ -35,7 +35,7 @@ const props = defineProps({
   </view>
 </template>
 
-<style scoped>
+<style scoped lang="scss">
 .rb-star {
   position: relative;
   isolation: isolate;

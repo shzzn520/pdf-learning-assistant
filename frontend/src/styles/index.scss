@@ -20,7 +20,9 @@ page {
   padding-bottom: calc(24rpx + constant(safe-area-inset-bottom));
   padding-bottom: calc(24rpx + env(safe-area-inset-bottom));
 }
-.stack > * + * { margin-top: 20rpx; }
+/* WXSS 不支持通配符选择器 *（编译报 unexpected token *），
+   改用 flex 纵向 + gap 达成「相邻块间距」的同一效果 */
+.stack { display: flex; flex-direction: column; gap: 20rpx; }
 .row { display: flex; flex-direction: row; align-items: center; }
 .col { display: flex; flex-direction: column; }
 .center { align-items: center; justify-content: center; }
@@ -88,10 +90,13 @@ page {
   font-weight: 600;
   font-family: $font-family;
   box-sizing: border-box;
-  transition: opacity 0.15s ease, background-color 0.15s ease;
+  transition: transform 260ms cubic-bezier(0.34, 1.56, 0.64, 1),
+    opacity $dur-fast ease, background-color $dur-fast ease;
 }
 .btn::after { border: none; }
-.btn:active { opacity: 0.82; }
+/* 按压反馈：按下 90ms 快速收缩，松手由上面的 260ms 弹性曲线回弹（y>1 产生轻微过冲） */
+.btn:active { opacity: 0.86; transform: scale(0.94); transition-duration: 90ms; }
+.btn:disabled { opacity: 0.5; }
 .btn-block { display: flex; width: 100%; }
 
 .btn-primary { background: $primary; color: $text-inverse; }
@@ -152,9 +157,12 @@ page {
   gap: 20rpx;
   padding: 22rpx 0;
   border-bottom: 1rpx solid $border-light;
+  transition: background-color $dur-instant ease;
 }
 .list-item:last-child { border-bottom: none; }
 .list-item .li-main { flex: 1; min-width: 0; }
+/* 通用按压态：配合 view 的 hover-class 使用，避免每页各写一份 */
+.list-item-hover { background: $primary-lighter; }
 .chevron { color: #b6c4c3; font-size: $fs-small; }
 
 /* ---------- 统计卡 ---------- */
@@ -162,13 +170,61 @@ page {
   background: $bg-card;
   border: 1rpx solid $border-light;
   border-radius: $radius-lg;
-  padding: 24rpx;
+  padding: 22rpx 24rpx 24rpx;
   display: flex;
   flex-direction: column;
-  gap: 6rpx;
+  gap: 4rpx;
+  position: relative;
+  overflow: hidden;
+  transition: transform $dur-instant $ease-out, box-shadow $dur-base $ease-out;
 }
-.stat-num { font-size: $fs-display; font-weight: 700; line-height: 1.1; letter-spacing: -0.5rpx; color: $primary; }
+/* 左上角语义色细条：让四张卡一眼区分，又不喧宾夺主 */
+.stat-card::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 22rpx;
+  bottom: 22rpx;
+  width: 6rpx;
+  border-radius: 0 6rpx 6rpx 0;
+  background: $primary;
+}
+.stat-card:active { transform: scale(0.985); }
+.stat-card .stat-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 2rpx;
+}
+.stat-num {
+  font-size: $fs-display;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.5rpx;
+  color: $primary;
+}
 .stat-label { font-size: $fs-caption; color: $text-muted; font-weight: 500; }
+/* 正确率等比例指标：细进度条让「78%」有可感知的量的概念 */
+.stat-track {
+  margin-top: 10rpx;
+  height: 8rpx;
+  border-radius: $radius-pill;
+  background: $bg-muted;
+  overflow: hidden;
+}
+.stat-track-fill {
+  height: 100%;
+  border-radius: $radius-pill;
+  background: $success;
+  transition: width $dur-slow $ease-out;
+}
+/* 语义变体：细条与图标随指标改变颜色 */
+.stat-card.is-success::before { background: $success; }
+.stat-card.is-warning::before { background: $warning; }
+.stat-card.is-accent::before { background: $accent; }
+.stat-card.is-success .stat-num { color: $success; }
+.stat-card.is-warning .stat-num { color: $warning; }
+.stat-card.is-accent .stat-num { color: $accent; }
 .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16rpx; }
 
 /* ---------- 空状态 ---------- */
@@ -213,5 +269,23 @@ page {
   color: $text-secondary;
   border: 2rpx solid $border;
   box-sizing: border-box;
+  transition: background-color $dur-fast $ease-out, color $dur-fast $ease-out,
+    border-color $dur-fast $ease-out, transform $dur-instant $ease-out;
 }
+.chip:active { transform: scale(0.96); }
 .chip.active { background: $primary; color: $text-inverse; border-color: $primary; }
+
+/* ---------- 减动效：尊重系统「减少动态效果」设置 ---------- */
+@media (prefers-reduced-motion: reduce) {
+  .btn,
+  .chip,
+  .stat-card,
+  .stat-track-fill {
+    transition-duration: 1ms;
+  }
+  .btn:active,
+  .chip:active,
+  .stat-card:active {
+    transform: none;
+  }
+}

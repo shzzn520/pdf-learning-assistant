@@ -38,10 +38,31 @@ def test_grading_multiple_order_insensitive():
 
 
 def test_grading_fill_ignores_space_and_case():
-    """填空：去空白 + 忽略大小写精确比对。"""
+    """填空：归一化后精确比对，别名表处理常见中英/后缀差异。"""
     q = _question("fill", [], "Cache Coherence")
     assert grading_service.judge(q, " cachecoherence ") is True
     assert grading_service.judge(q, "cache") is False
+
+    q_alias = _question("fill", [], "Microsoft")
+    assert grading_service.judge(q_alias, "微软") is True
+    q_unit = _question("fill", [], "5kg")
+    assert grading_service.judge(q_unit, "5 千克") is True
+
+
+def test_grading_fill_semantic_judge(app, monkeypatch):
+    """开启语义判分后，精确失配的答案由模型判定等价。"""
+    from app.services import ai_service
+
+    app.config["FILL_SEMANTIC_JUDGE"] = True
+    monkeypatch.setattr(
+        ai_service, "_chat",
+        lambda _messages: '{"equivalent": true}',
+    )
+    q = _question("fill", [], "人工智能")
+    assert grading_service.judge(q, "AI") is True   # 别名表已能命中
+
+    q_other = _question("fill", [], "光合作用")
+    assert grading_service.judge(q_other, "光合反应") is True
 
 
 def test_grading_boolean_normalizes_variants():

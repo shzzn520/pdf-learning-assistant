@@ -2,9 +2,11 @@
 
 from datetime import timedelta
 
+import pytest
+
 from app.errors import ErrorCode
 from app.extensions import db
-from app.models import Document, KnowledgePoint, Question, ReviewTask, utcnow
+from app.models import Document, KnowledgePoint, Question, ReviewTask, User, utcnow
 from conftest import make_pdf, upload_pdf
 
 SAMPLE_TEXT = [
@@ -308,6 +310,42 @@ def test_ac09_delete_document_cleans_related_data(client, auth, app):
     assert resp.get_json()["code"] == ErrorCode.DOCUMENT_NOT_FOUND
 
     assert db.session.get(KnowledgePoint, kp_ids[0]) is None
+    import os
+    assert not os.path.exists(stored_path)
+
+
+def test_delete_document_keeps_file_when_database_commit_fails(
+    client, auth, app, monkeypatch
+):
+    """数据库删除失败时，原文件仍须可用。"""
+    _, document_id, _ = _prepare(client, auth)
+    doc = db.session.get(Document, document_id)
+    stored_path = f"{app.config['UPLOAD_FOLDER']}/{doc.file_path}"
+    user_id = db.session.execute(db.select(User.id)).scalar_one()
+
+    def fail_commit():
+        raise RuntimeError("simulated commit failure")
+
+    monkeypatch.setattr(db.session, "commit", fail_commit)
+    from app.services import document_service
+
+    with pytest.raises(RuntimeError, match="simulated commit failure"):
+        document_service.delete_document(document_id, user_id)
+
+    db.session.rollback()
+    import os
+    assert os.path.exists(stored_path)
+
+
+def test_delete_course_cleans_document_files_after_commit(client, auth, app):
+    """课程删除提交成功后，应清理其文档文件。"""
+    course_id, document_id, _ = _prepare(client, auth)
+    doc = db.session.get(Document, document_id)
+    stored_path = f"{app.config['UPLOAD_FOLDER']}/{doc.file_path}"
+
+    response = client.delete(f"/api/v1/courses/{course_id}", headers=auth)
+
+    assert response.get_json()["code"] == 0
     import os
     assert not os.path.exists(stored_path)
 

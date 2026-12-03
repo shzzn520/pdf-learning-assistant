@@ -35,7 +35,10 @@ export interface DocumentItem {
   filename: string
   file_size: number
   status: DocStatus
+  /** PDF 为真实页数；docx/md 为章节数；image 为图片数；text 为段落数 */
   page_count: number
+  /** 来源格式：pdf / docx / md / text / image */
+  file_format?: 'pdf' | 'docx' | 'md' | 'text' | 'image' | string
   summary: string | null
   error_message: string | null
   created_at: string
@@ -58,6 +61,15 @@ export interface KnowledgePoint {
 
 export interface DocumentDetail extends DocumentItem {
   knowledge_points: KnowledgePoint[]
+}
+
+/** GET /documents/{id}/parse-status：异步解析轮询结果 */
+export interface ParseStatus {
+  document_id: number
+  status: DocStatus
+  error_message: string | null
+  knowledge_count: number
+  page_count: number
 }
 
 /** POST /documents/upload：解析失败也是 200，需按 status 判断 */
@@ -96,6 +108,8 @@ export interface ReviewTask {
   summary: string | null
   page_start: number | null
   page_end: number | null
+  /** 来源文档格式：pdf 用「页」，docx/md 用「节」 */
+  file_format: string | null
   due_at: string
   status: string
   review_count: number
@@ -115,6 +129,10 @@ export interface ReviewCompleteResult {
   status: string
   next_due_at: string
   interval_days: number
+  /** 本次获得的积分（同一任务重复完成为 0） */
+  points_earned: number
+  points_total: number
+  reason_label: string
 }
 
 export interface Mistake {
@@ -127,6 +145,19 @@ export interface Mistake {
   knowledge_title: string
   wrong_count: number
   last_answered_at: string
+}
+
+/** 错题讲解：错因归类 + 一步式提示，来源绑定原文页码 */
+export interface MistakeExplanation {
+  question_id: number
+  category: string
+  explanation: string
+  sources: Array<{
+    page_start: number
+    page_end: number
+    knowledge_point_id: number
+    title: string
+  }>
 }
 
 export interface FavoriteResult {
@@ -161,12 +192,314 @@ export interface StatsSummary {
   total_answered: number
   correct_rate: number
   favorite_count: number
+  /** 累计积分与今日新增积分 */
+  points: number
+  today_points: number
   courses: CourseProgress[]
+}
+
+/** 阶段学情报告：纯本地聚合，无云端个性化推荐 */
+export interface StudyReport {
+  days: number
+  range: { start: string; end: string }
+  total_answered: number
+  total_correct: number
+  correct_rate: number
+  daily: Array<{ date: string; answered: number; correct: number; correct_rate: number }>
+  weak_points: Array<{
+    knowledge_point_id: number
+    title: string
+    wrong_count: number
+    answered: number
+    correct_rate: number
+  }>
+  review: {
+    total: number
+    completed: number
+    pending: number
+    skipped: number
+    completion_rate: number
+  }
+  focus_minutes: number
+  checkin_days: number
 }
 
 export interface CheckinResult {
   checked_in_today: boolean
+  /** 今天是否已打过卡（重复调用为 true，不再加分） */
+  already_checked_in: boolean
   checkin_date: string
   streak_days: number
   study_days: number
+  points_earned: number
+  points_total: number
+  reason_label: string
+}
+
+/** GET /points */
+export interface PointRecord {
+  id: number
+  amount: number
+  reason: string
+  reason_label: string
+  balance_after: number
+  created_at: string
+}
+
+export interface PointsSummary {
+  points: number
+  today_points: number
+  records: PointRecord[]
+}
+
+/** GET /friends */
+export interface Friend {
+  user_id: number
+  nickname: string
+  avatar_url: string | null
+  points: number
+  study_days: number
+  added_at: string | null
+}
+
+/** GET /friends/search（后端搜索结果不下发积分） */
+export interface FriendCandidate {
+  user_id: number
+  nickname: string
+  avatar_url: string | null
+  points?: number
+  is_friend: boolean
+}
+
+/** GET /friends/requests：待确认的好友申请 */
+export interface FriendRequest {
+  user_id: number
+  nickname: string
+  avatar_url: string | null
+  created_at: string
+}
+
+export interface FriendAddResult {
+  user_id: number
+  nickname: string
+  avatar_url: string | null
+  points: number
+  study_days: number
+}
+
+/** GET /leaderboard */
+export interface LeaderboardRow {
+  rank: number
+  user_id: number
+  nickname: string
+  avatar_url: string | null
+  points: number
+  study_days: number
+  is_self: boolean
+}
+
+export interface Leaderboard {
+  rows: LeaderboardRow[]
+  me: LeaderboardRow | null
+  friend_count: number
+  total: number
+}
+
+export type FlashcardRating = 'again' | 'hard' | 'good' | 'easy'
+
+export interface Flashcard {
+  id: number
+  knowledge_point_id: number
+  title: string
+  front: string
+  back: string
+  page_start: number
+  page_end: number
+  file_format: string
+  due_at: string
+  due: boolean
+  repetitions: number
+  interval_days: number
+  last_rating: FlashcardRating | null
+}
+
+export interface FlashcardList {
+  course_id: number
+  total: number
+  due_count: number
+  cards: Flashcard[]
+}
+
+export interface LearningGraphNode {
+  id: string
+  type: 'course' | 'document' | 'section' | 'knowledge'
+  label: string
+  document_id?: number
+  knowledge_point_id?: number
+  page_start?: number
+  page_end?: number
+}
+
+export interface LearningGraph {
+  course_id: number
+  nodes: LearningGraphNode[]
+  edges: Array<{ source: string; target: string; type: 'contains' }>
+}
+
+/** 思维导图根节点：只含课程→文档→章节→知识点的可验证归属 */
+export interface MindMapNode extends LearningGraphNode {
+  children: MindMapNode[]
+}
+
+export interface MindMapResult {
+  course_id: number
+  root: MindMapNode
+}
+
+export interface MockExamQuestion extends Question {
+  exam_item_id: number
+  user_answer: string | null
+  is_correct: boolean | null
+  answer_text?: string
+  explanation?: string
+}
+
+export interface MockExam {
+  id: number
+  course_id: number
+  status: 'in_progress' | 'submitted' | 'timed_out'
+  duration_minutes: number
+  started_at: string
+  finished_at: string | null
+  total_count: number
+  correct_count: number | null
+  score: number | null
+  questions: MockExamQuestion[]
+}
+
+export interface TutorMessage {
+  id: number
+  role: 'user' | 'assistant'
+  content: string
+  created_at: string
+}
+
+export interface TutorSession {
+  id: number
+  knowledge_point_id: number
+  knowledge_title: string
+  created_at: string
+  messages: TutorMessage[]
+}
+
+export interface DocumentNote {
+  id: number
+  document_id: number
+  page_start: number
+  page_end: number
+  quote: string | null
+  content: string
+  created_at: string
+  updated_at: string
+}
+
+export interface FocusSession {
+  id: number
+  planned_minutes: number
+  duration_seconds: number
+  points: number
+  status: 'active' | 'completed' | 'stopped'
+  started_at: string
+  finished_at: string | null
+}
+
+export interface FocusSummary {
+  /** 统一积分账本余额，与 GET /points 一致 */
+  points: number
+  /** 专注会话累计积分（非账本余额），页面「专注积分」展示用 */
+  session_points: number
+  /** 与 points 同义，明确账本余额口径 */
+  points_total: number
+  total_minutes: number
+  completed_sessions: number
+  active_session: FocusSession | null
+  badges: Array<{ id: string; name: string }>
+  recent_sessions: FocusSession[]
+}
+
+/** 订阅消息状态（GET /notifications/status） */
+export interface NotifyStatus {
+  /** 服务端是否配置了 AppID/AppSecret */
+  configured: boolean
+  /** 是否连模板 ID 都配好了，可以真正下发 */
+  reminder_ready: boolean
+  tmpl_id: string
+  /** 剩余可下发次数，一次性订阅每授权一次 +1 */
+  quota: number
+  enabled: boolean
+  last_sent_at: string | null
+  pending_review: number
+  pending_overdue: number
+}
+
+/** 订阅登记结果 */
+export interface NotifyLedger {
+  tmpl_id: string
+  quota: number
+  last_subscribed_at: string | null
+  last_sent_at: string | null
+}
+
+/** 关闭提醒结果 */
+export interface NotifyOffResult {
+  quota: number
+  enabled: boolean
+}
+
+/** 立即下发结果 */
+export interface NotifySendResult {
+  sent: boolean
+  quota: number
+  pending_review: number
+  pending_overdue: number
+}
+
+/* ---------------- 好友聊天 ---------------- */
+
+/** 聊天会话中的对方（只给必要字段，不含积分） */
+export interface ChatPeer {
+  user_id: number
+  nickname: string
+  avatar_url: string | null
+}
+
+/** GET /chat/conversations：会话列表 */
+export interface ChatConversation {
+  conversation_id: number
+  peer: ChatPeer
+  last_message: string
+  last_message_at: string | null
+  unread: number
+}
+
+/** POST /chat/start：会话信息 */
+export interface ChatStartResult {
+  conversation_id: number
+  peer: ChatPeer
+}
+
+/** 会话中的一条消息 */
+export interface ChatMessage {
+  id: number
+  conversation_id: number
+  sender_id: number
+  content: string
+  is_mine: boolean
+  created_at: string | null
+}
+
+/** GET /chat/messages/{id} */
+export interface ChatHistory {
+  conversation_id: number
+  messages: ChatMessage[]
 }

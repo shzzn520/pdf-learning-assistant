@@ -118,17 +118,30 @@ export const del = <T>(path: string, data?: unknown, options: RequestOptions = {
 
 /**
  * 文件上传（multipart）：小程序只能用 uni.uploadFile 传本地文件，不能走 uni.request。
- * @param filePath chooseMessageFile 返回的临时路径
+ * H5 端传入原生 File 对象，走 XHR + FormData，以保留原始文件名（后端按扩展名识别格式）。
+ * @param filePath chooseMessageFile 返回的临时路径（小程序分支使用）
  * @param formData 附加字段（course_id）
+ * @param nativeFile H5 原生文件选择得到的 File 对象（可选，仅在 H5 分支传入）
  */
-export function upload<T>(path: string, filePath: string, formData: Record<string, string> = {}): Promise<T> {
+export function upload<T>(
+  path: string,
+  filePath: string,
+  formData: Record<string, string> = {},
+  nativeFile?: File
+): Promise<T> {
   const token = getToken()
+  // H5：uni.uploadFile 会从 blob URL 重新生成文件名，丢失扩展名导致后端拒绝；
+  // 因此直接用 FormData 追加原生 File，name 保持用户选择时的原始文件名。
+  if (nativeFile) return uploadNativeFile<T>(path, nativeFile, formData, token)
+
   return new Promise<T>((resolve, reject) => {
     uni.uploadFile({
       url: `${BASE_URL}${path}`,
       filePath,
       name: 'file',
       formData,
+      // 上传单独放宽到 60s：20MB PDF 走局域网 + 服务端同步解析，20s 容易误判超时
+      timeout: 60000,
       header: token ? { Authorization: `Bearer ${token}` } : {},
       success: (res) => {
         let body: ApiEnvelope<T>
@@ -151,5 +164,51 @@ export function upload<T>(path: string, filePath: string, formData: Record<strin
       },
       fail: () => reject(new ApiError('上传中断，请检查网络后重试'))
     })
+  })
+}
+
+/**
+ * H5 原生文件上传：FormData 直接追加 File，保留 name；
+ * 响应码处理与 uni.uploadFile 分支保持一致（成功 / 登录失效 / 业务错误）。
+ */
+function uploadNativeFile<T>(
+  path: string,
+  file: File,
+  formData: Record<string, string>,
+  token: string
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const form = new FormData()
+    Object.keys(formData).forEach((key) => form.append(key, formData[key]))
+    form.append('file', file, file.name)
+
+    const xhr = new XMLHttpRequest()
+    xhr.open('POST', `${BASE_URL}${path}`)
+    if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`)
+    // 与小程序分支一致：20MB 文件同步解析可能较慢，放宽到 60 秒
+    xhr.timeout = 60000
+
+    xhr.onload = () => {
+      let body: ApiEnvelope<T>
+      try {
+        body = JSON.parse(xhr.responseText || '{}') as ApiEnvelope<T>
+      } catch (e) {
+        reject(new ApiError('服务端返回格式异常'))
+        return
+      }
+      if (xhr.status >= 200 && xhr.status < 300 && body.code === ERR.OK) {
+        resolve(body.data)
+        return
+      }
+      if (body.code === ERR.AUTH) {
+        redirectToLogin()
+        reject(new ApiError('登录已过期', body.code, xhr.status))
+        return
+      }
+      reject(new ApiError(body.message || '上传失败', body.code, xhr.status))
+    }
+    xhr.onerror = () => reject(new ApiError('上传中断，请检查网络后重试'))
+    xhr.ontimeout = () => reject(new ApiError('上传超时，请重试'))
+    xhr.send(form)
   })
 }

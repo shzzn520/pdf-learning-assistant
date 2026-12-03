@@ -14,9 +14,13 @@ from typing import Dict, List, Tuple
 
 from flask import current_app
 
+from ..degrade import mark_degraded
 from ..errors import BizError, ErrorCode
 
 _SENTENCE_RE = re.compile(r"[。！？!?\n]+")
+
+# 模型调用的典型网络/超时异常；BizError.AI_FAILED 由各通道自行包装
+_MODEL_NETWORK_ERRORS = (urllib.error.URLError, TimeoutError, OSError)
 
 # 单选用固定干扰项，保证每题都有 4 个可选项
 _DISTRACTIONS = [
@@ -91,15 +95,52 @@ def make_summary(text: str, limit: int = 80) -> str:
 # 知识点抽取
 # --------------------------------------------------------------------------- #
 
-def extract_knowledge(pages: List[str]) -> List[Dict]:
-    """按页文本抽取知识点：mock 走本地切分，openai 走模型。"""
-    if current_app.config.get("AI_MODE") == "openai":
-        return _remote_extract_knowledge(pages)
-    return _mock_extract_knowledge(pages)
+def _use_real_model() -> bool:
+    """是否走真实模型：AI_MODE 非 mock 即真实（openai / workbuddy 两种通道）。"""
+    return (current_app.config.get("AI_MODE") or "mock").lower() != "mock"
 
 
-def _mock_extract_knowledge(pages: List[str]) -> List[Dict]:
-    """本地切分：每 CHUNK_SIZE 字一个知识点，页码取所在页。"""
+def _fallback_enabled() -> bool:
+    """真实模型调用失败时是否允许回退 Mock（默认开启，保障演示稳定）。"""
+    return bool(current_app.config.get("AI_FALLBACK_TO_MOCK", True))
+
+
+def _with_mock_fallback(real_call, mock_call):
+    """调用真实模型链路；仅模型类失败时按配置回退本地 Mock。
+
+    两个参数都是零参闭包（由调用点捕获各自参数），保证真实链路与兜底链路
+    可拥有不同签名。只吞掉 AI_FAILED 与网络/超时异常，业务异常照常抛出。
+    """
+    try:
+        return real_call()
+    except BizError as exc:
+        if exc.code != ErrorCode.AI_FAILED or not _fallback_enabled():
+            raise
+    except _MODEL_NETWORK_ERRORS as exc:
+        if not _fallback_enabled():
+            raise
+        current_app.logger.warning("模型网络异常，准备回退 Mock：%s", exc)
+    current_app.logger.warning("真实模型链路失败，已回退本地 Mock，请检查 AI 配置或网络")
+    mark_degraded()   # 响应体附加 degraded=true，便于前端与答辩演示观测降级
+    return mock_call()
+
+
+def extract_knowledge(pages: List[str], unit: str = "页") -> List[Dict]:
+    """按页/节文本抽取知识点：mock 走本地切分，真实模式走模型。
+
+    unit 为来源单位名：PDF 传「页」，Word/Markdown 传「节」，
+    影响知识点来源标注（如「第 3 页」/「第 2 节」）。
+    """
+    if _use_real_model():
+        return _with_mock_fallback(
+            lambda: _remote_extract_knowledge(pages, unit),
+            lambda: _mock_extract_knowledge(pages, unit),
+        )
+    return _mock_extract_knowledge(pages, unit)
+
+
+def _mock_extract_knowledge(pages: List[str], unit: str = "页") -> List[Dict]:
+    """本地切分：每 CHUNK_SIZE 字一个知识点，页码取所在页/节。"""
     size = int(current_app.config.get("CHUNK_SIZE", 600))
     items: List[Dict] = []
     for page_no, raw in enumerate(pages, start=1):
@@ -112,24 +153,24 @@ def _mock_extract_knowledge(pages: List[str]) -> List[Dict]:
                 "summary": make_summary(chunk),
                 "page_start": page_no,
                 "page_end": page_no,
-                "section_title": f"第 {page_no} 页",
+                "section_title": f"第 {page_no} {unit}",
             })
     return items[:30]   # 单文档最多 30 个知识点，避免解析过长
 
 
-def _remote_extract_knowledge(pages: List[str]) -> List[Dict]:
+def _remote_extract_knowledge(pages: List[str], unit: str = "页") -> List[Dict]:
     """调用模型抽取知识点，要求返回 JSON 数组。"""
-    numbered = "\n".join(f"[第{i}页] {normalize_text(p)[:2000]}"
+    numbered = "\n".join(f"[第{i}{unit}] {normalize_text(p)[:2000]}"
                          for i, p in enumerate(pages, start=1) if normalize_text(p))
     if not numbered:
         return []
 
     prompt = (
-        "你是课程内容分析助手。请从下面的 PDF 文本中抽取知识点，"
+        "你是课程内容分析助手。请从下面的课程文本中抽取知识点，"
         "输出严格的 JSON 数组，不要任何解释文字。每项字段：\n"
         "title(不超过24字), content(原文要点), summary(不超过80字), "
         "page_start(整数), page_end(整数), section_title。\n"
-        "页码范围必须来自文本标注的页码。\n\n"
+        f"页码范围必须来自文本标注的「第N{unit}」，section_title 写成「第N{unit}」。\n\n"
         f"{numbered[:12000]}"
     )
     raw = _chat([{"role": "user", "content": prompt}])
@@ -141,13 +182,18 @@ def _remote_extract_knowledge(pages: List[str]) -> List[Dict]:
     for row in data[:30]:
         if not isinstance(row, dict) or not row.get("content"):
             continue
+        page_start = _to_int(row.get("page_start"), 1)
+        page_end = _to_int(row.get("page_end"), page_start)
+        section_title = str(row.get("section_title") or "")[:255]
+        if not section_title:
+            section_title = f"第 {page_start} {unit}"
         items.append({
             "title": str(row.get("title") or make_title(row["content"]))[:255],
             "content": str(row["content"]),
             "summary": str(row.get("summary") or make_summary(row["content"])),
-            "page_start": _to_int(row.get("page_start"), 1),
-            "page_end": _to_int(row.get("page_end"), 1),
-            "section_title": str(row.get("section_title") or "")[:255] or None,
+            "page_start": page_start,
+            "page_end": page_end,
+            "section_title": section_title,
         })
     if not items:
         raise BizError(ErrorCode.AI_FAILED, "模型返回的知识点为空", 502)
@@ -160,11 +206,19 @@ def _remote_extract_knowledge(pages: List[str]) -> List[Dict]:
 
 def generate_questions(kp, count: int, difficulty: str, types: List[str]) -> List[Dict]:
     """按题型轮转生成 count 道题，返回已校验的题目字典列表。"""
-    if current_app.config.get("AI_MODE") == "openai":
-        rows = _remote_generate_questions(kp, count, difficulty, types)
-    else:
-        rows = _mock_generate_questions(kp, count, difficulty, types)
-    return _validate_questions(rows, types)
+    if _use_real_model():
+        # 校验也放进降级链路：模型输出格式不符同样回退 Mock，而不是中断答题流程
+        return _with_mock_fallback(
+            lambda: _validate_questions(
+                _remote_generate_questions(kp, count, difficulty, types), types
+            ),
+            lambda: _validate_questions(
+                _mock_generate_questions(kp, count, difficulty, types), types
+            ),
+        )
+    return _validate_questions(
+        _mock_generate_questions(kp, count, difficulty, types), types
+    )
 
 
 def _mock_generate_questions(kp, count: int, difficulty: str, types: List[str]) -> List[Dict]:
@@ -327,16 +381,20 @@ def _answer_letters(answer: str, options: List[str]) -> List[str]:
 # 知识点问答
 # --------------------------------------------------------------------------- #
 
+def _mock_answer(kp, question: str) -> str:
+    """本地问答兜底：用知识点摘要与原文片段作答，保持来源可追溯。"""
+    body = kp.summary or make_summary(kp.content, 120)
+    return (
+        f"根据第 {kp.page_start}-{kp.page_end} 页的内容：{body}\n"
+        f"（针对「{question}」，可结合原文「{normalize_text(kp.content)[:80]}」理解。）"
+    )
+
+
 def answer_question(kp, question: str) -> Tuple[str, List[Dict]]:
     """返回 (回答, 来源页码列表)。来源必填，满足 AC-10。"""
     sources = [{"page_start": kp.page_start, "page_end": kp.page_end}]
-    if current_app.config.get("AI_MODE") != "openai":
-        body = kp.summary or make_summary(kp.content, 120)
-        answer = (
-            f"根据第 {kp.page_start}-{kp.page_end} 页的内容：{body}\n"
-            f"（针对「{question}」，可结合原文「{normalize_text(kp.content)[:80]}」理解。）"
-        )
-        return answer, sources
+    if not _use_real_model():
+        return _mock_answer(kp, question), sources
 
     prompt = (
         "你是学习助手。仅依据给定资料回答问题，不要编造。"
@@ -344,7 +402,51 @@ def answer_question(kp, question: str) -> Tuple[str, List[Dict]]:
         f"资料（第{kp.page_start}-{kp.page_end}页）：{kp.content[:3000]}\n\n"
         f"问题：{question}"
     )
-    return _chat([{"role": "user", "content": prompt}]), sources
+    answer = _with_mock_fallback(
+        lambda: _chat([{"role": "user", "content": prompt}]),
+        lambda: _mock_answer(kp, question),
+    )
+    return answer, sources
+
+
+def _mock_socratic_reply(kp, user_message: str) -> str:
+    """本地辅导兜底：用原文片段抛出追问，不直接给结论。"""
+    excerpt = normalize_text(kp.content)[:180]
+    return (
+        f"先不直接给结论。资料提到「{excerpt}」；你认为这段内容里，"
+        f"哪一点最能解释“{kp.title}”要解决的问题？"
+    )
+
+
+def socratic_reply(kp, history: List[Dict], user_message: str) -> str:
+    """用追问与分步提示辅导，不直接替用户给出最终答案。"""
+    if not _use_real_model():
+        return _mock_socratic_reply(kp, user_message)
+
+    messages = [{
+        "role": "system",
+        "content": (
+            "你是一位苏格拉底式学习导师。仅依据提供的资料，通过一个简短追问或"
+            "分步提示帮助学生自己推理；不要直接给出最终答案。若学生连续两次尝试仍"
+            "无法推进，再给更具体的提示。资料不足时坦白说明。回复使用中文。"
+        ),
+    }, {
+        "role": "user",
+        "content": (
+            f"学习资料：{normalize_text(kp.content)[:3000]}\n"
+            f"来源：第 {kp.page_start}-{kp.page_end} 页\n"
+            "请基于这份资料进行辅导。"
+        ),
+    }]
+    messages.extend(
+        {"role": item["role"], "content": item["content"][:2000]}
+        for item in history[-8:]
+        if item.get("role") in ("user", "assistant")
+    )
+    messages.append({"role": "user", "content": user_message[:1000]})
+    return _with_mock_fallback(
+        lambda: _chat(messages), lambda: _mock_socratic_reply(kp, user_message)
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -352,7 +454,30 @@ def answer_question(kp, question: str) -> Tuple[str, List[Dict]]:
 # --------------------------------------------------------------------------- #
 
 def _chat(messages: List[Dict]) -> str:
-    """调用 OpenAI 兼容 /chat/completions，失败抛 1009。"""
+    """按 AI_MODE 分发到对应通道，返回模型文本内容。失败抛 1009。
+
+    WorkBuddy 云服务要求首条必须是 system 消息（不插入默认 system，缺失会报错），
+    这里统一补齐，保证各调用点的 prompt 只写业务要求。
+    """
+    messages = _ensure_system(messages)
+    mode = (current_app.config.get("AI_MODE") or "mock").lower()
+    if mode == "workbuddy":
+        return _chat_workbuddy(messages)
+    return _chat_openai(messages)
+
+
+_DEFAULT_SYSTEM = "你是一个严谨的学习助手。仅依据用户提供的资料作答，不要编造事实。"
+
+
+def _ensure_system(messages: List[Dict]) -> List[Dict]:
+    """确保消息列表首条为 system；已存在则原样保留。"""
+    if messages and messages[0].get("role") == "system":
+        return messages
+    return [{"role": "system", "content": _DEFAULT_SYSTEM}] + list(messages)
+
+
+def _chat_openai(messages: List[Dict]) -> str:
+    """调用 OpenAI 兼容 /chat/completions（非流式），失败抛 1009。"""
     cfg = current_app.config
     api_key = cfg.get("AI_API_KEY") or ""
     if not api_key:
@@ -390,6 +515,149 @@ def _chat(messages: List[Dict]) -> str:
     if not content:
         raise BizError(ErrorCode.AI_FAILED, "模型返回内容为空", 502)
     return content
+
+
+def _chat_workbuddy(messages: List[Dict]) -> str:
+    """调用 WorkBuddy 云服务 LLM（免密钥），走 SSE 流式并聚合为完整文本。
+
+    协议要点（已核对官方 SDK）：
+    - 路径：{WB_ENDPOINT}/.cloud/llm/chat/completions
+    - 鉴权头：x-wb-webapp-access-key: {WB_PUBLISHABLE_KEY}
+    - 该接口仅支持流式（stream=true），非流式会被拒绝
+    - 每条 SSE 帧为 data: {ChatCompletionChunk}，以 data: [DONE] 结束
+    """
+    cfg = current_app.config
+    return _wb_stream({
+        "model": cfg.get("WB_MODEL"),
+        "messages": messages,
+        "stream": True,
+        "stream_options": {"include_usage": True},
+        "temperature": 0.2,
+    })
+
+
+def _wb_stream(payload: Dict) -> str:
+    """向 WorkBuddy 云服务发一次流式对话，返回聚合后的文本内容。
+
+    payload 需要包含 model / messages / stream 三项。
+    """
+    cfg = current_app.config
+    publishable_key = cfg.get("WB_PUBLISHABLE_KEY") or ""
+    if not publishable_key:
+        raise BizError(ErrorCode.AI_FAILED, "未配置 WorkBuddy 云服务密钥，请检查服务端环境变量", 500)
+
+    body = dict(payload)
+    body.setdefault("stream", True)
+    body.setdefault("stream_options", {"include_usage": True})
+    body.setdefault("temperature", 0.2)
+
+    req = urllib.request.Request(
+        f"{cfg.get('WB_ENDPOINT').rstrip('/')}/.cloud/llm/chat/completions",
+        data=json.dumps(body).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "Accept": "text/event-stream",
+            "x-wb-webapp-access-key": publishable_key,
+        },
+        method="POST",
+    )
+
+    content_parts: List[str] = []
+    saw_done = False
+    try:
+        with urllib.request.urlopen(req, timeout=cfg.get("AI_TIMEOUT", 60)) as resp:
+            for raw in resp:
+                line = raw.decode("utf-8", errors="ignore").strip()
+                if not line.startswith("data:"):
+                    continue
+                data = line[len("data:"):].strip()
+                if data == "[DONE]":
+                    saw_done = True
+                    break
+                try:
+                    chunk = json.loads(data)
+                except json.JSONDecodeError:
+                    continue
+                choices = chunk.get("choices") or []
+                if not choices:
+                    continue
+                delta = choices[0].get("delta") or {}
+                if delta.get("content"):
+                    content_parts.append(delta["content"])
+    except urllib.error.HTTPError as exc:
+        detail = ""
+        try:
+            detail = exc.read().decode("utf-8", errors="ignore")[:200]
+        except Exception:
+            pass
+        raise BizError(
+            ErrorCode.AI_FAILED,
+            f"模型服务返回 {exc.code}，请稍后重试" + (f"（{detail}）" if detail else ""),
+            502,
+        ) from exc
+    except BizError:
+        raise
+    except Exception as exc:
+        raise BizError(ErrorCode.AI_FAILED, "模型服务连接失败，请检查网络", 502) from exc
+
+    if not saw_done:
+        raise BizError(ErrorCode.AI_FAILED, "模型响应被中断，请重试", 502)
+
+    content = "".join(content_parts).strip()
+    if not content:
+        raise BizError(ErrorCode.AI_FAILED, "模型返回内容为空", 502)
+    return content
+
+
+def vision_ocr(image_bytes: bytes, describe_visual: bool = False) -> str:
+    """用视觉模型识别图片中的文字（扫描件 OCR / 拍照资料识别）。
+
+    复用 WorkBuddy 云服务通道，无需用户自备 OCR 引擎或 API Key。
+
+    describe_visual=True 时额外要求模型描述图中的图表、流程图、结构示意图
+    等视觉信息——拍照的学习资料里，图表本身常是考点，纯 OCR 会丢掉这些语义。
+    """
+    import base64
+
+    cfg = current_app.config
+    model = cfg.get("WB_VISION_MODEL") or cfg.get("WB_MODEL") or "glm-5.3-flash"
+    encoded = base64.b64encode(image_bytes).decode("ascii")
+
+    if describe_visual:
+        system_prompt = (
+            "你是学习资料图像识别引擎。请输出两部分内容：\n"
+            "第一部分「文字内容」：图片中的全部文字原文，保持原有段落与换行。\n"
+            "第二部分「图示说明」：如果图片含图表、流程图、结构示意图、公式或表格，"
+            "用文字说明其表达的含义与关键数据；如果没有图形内容，写「无」。\n"
+            "不要添加任何其他解释。"
+        )
+        user_text = "识别这张图片的文字，并说明其中图表/示意图的含义"
+    else:
+        system_prompt = (
+            "你是 OCR 识别引擎。只输出图片中的文字原文，"
+            "保持原有段落与换行，不要添加解释、标题或任何额外说明。"
+        )
+        user_text = "识别这张图片里的全部文字"
+
+    payload = {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": user_text},
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": f"data:image/png;base64,{encoded}"},
+                    },
+                ],
+            },
+        ],
+        "stream": True,
+        "temperature": 0.1,
+    }
+    return _wb_stream(payload)
 
 
 def _loads_json(raw: str):

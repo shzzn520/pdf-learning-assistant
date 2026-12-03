@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 import urllib.error
@@ -161,6 +162,39 @@ def build_pdf() -> bytes:
     return data
 
 
+def build_png() -> bytes:
+    """生成 PNG 图片（文字画进像素），用于图片识别链路验证。"""
+    doc = pymupdf.open()
+    page = doc.new_page(width=595, height=842)
+    page.insert_textbox(
+        pymupdf.Rect(50, 60, 545, 120), "数据结构复习", fontname="china-s", fontsize=16
+    )
+    page.insert_textbox(
+        pymupdf.Rect(50, 140, 545, 300),
+        "栈是后进先出的线性结构，常用于函数调用与表达式求值。",
+        fontname="china-s", fontsize=12, lineheight=1.6,
+    )
+    pix = page.get_pixmap(dpi=140)
+    data = pix.tobytes("png")
+    doc.close()
+    return data
+
+
+def build_docx() -> bytes:
+    """生成 Word(.docx) 文件（走真实上传与解析）。"""
+    import io
+
+    import docx
+
+    document = docx.Document()
+    for title, body in PAGES:
+        document.add_heading(title, level=1)
+        document.add_paragraph(body)
+    buffer = io.BytesIO()
+    document.save(buffer)
+    return buffer.getvalue()
+
+
 # --------------------------------------------------------------------------- #
 # 主链路
 # --------------------------------------------------------------------------- #
@@ -210,18 +244,126 @@ def run(base: str) -> int:
         lambda d: d["status"] == "parsed" and d["knowledge_count"] > 0,
     )
     doc_id = upload["document_id"]
-    c.check("解析出 3 个知识点（每页 1 个）", upload["knowledge_count"] == 3, f"→ {upload['knowledge_count']}")
+    # 知识点数量随 AI 模式而变（mock 每页 1 个，真实模型按内容细分），这里只校验「大于 0」
+    c.check("解析出知识点", upload["knowledge_count"] > 0, f"→ {upload['knowledge_count']}")
+
+    # 多格式支持：Markdown 与 Word(.docx) 也能上传解析
+    md_upload = c.expect_ok(
+        "上传 Markdown 解析成功",
+        c.upload(
+            "/documents/upload",
+            {"course_id": str(course_id)},
+            "笔记.md",
+            "# 数据结构\n\n栈是后进先出的线性结构，常用于函数调用与表达式求值。\n\n"
+            "# 队列\n\n队列是先进先出的线性结构，常用于任务调度与缓冲区管理。\n".encode("utf-8"),
+            "text/markdown",
+        ),
+        lambda d: d["status"] == "parsed" and d["knowledge_count"] > 0,
+    )
+    md_detail = c.expect_ok(
+        "Markdown 文档标记来源格式为 md",
+        c.request("GET", f"/documents/{md_upload['document_id']}"),
+        lambda d: d.get("file_format") == "md" and d["page_count"] >= 1,
+    )
+    c.check(
+        "Markdown 知识点来源标注为「第 N 节」",
+        all("节" in (k.get("section_title") or "") for k in md_detail["knowledge_points"]),
+        f"→ {[k.get('section_title') for k in md_detail['knowledge_points']]}",
+    )
+
+    docx_upload = c.expect_ok(
+        "上传 Word(.docx) 解析成功",
+        c.upload(
+            "/documents/upload",
+            {"course_id": str(course_id)},
+            "数据结构复习.docx",
+            build_docx(),
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        ),
+        lambda d: d["status"] == "parsed" and d["knowledge_count"] > 0,
+    )
+    docx_detail = c.expect_ok(
+        "Word 文档标记来源格式为 docx",
+        c.request("GET", f"/documents/{docx_upload['document_id']}"),
+        lambda d: d.get("file_format") == "docx" and d["page_count"] >= 1,
+    )
+    c.check(
+        "Word 知识点来源标注为「第 N 节」",
+        all("节" in (k.get("section_title") or "") for k in docx_detail["knowledge_points"]),
+        f"→ {[k.get('section_title') for k in docx_detail['knowledge_points']]}",
+    )
+
+    # 纯文本粘贴：走 JSON 接口，不落盘
+    text_upload = c.expect_ok(
+        "粘贴纯文本解析成功",
+        c.request(
+            "POST",
+            "/documents/text",
+            {
+                "course_id": course_id,
+                "content": "死锁的四个必要条件是互斥、请求与保持、不可剥夺和循环等待。\n\n"
+                "这四个条件必须同时成立才会发生死锁。",
+            },
+        ),
+        lambda d: d["status"] == "parsed" and d["knowledge_count"] > 0,
+    )
+    text_detail = c.expect_ok(
+        "纯文本文档标记来源格式为 text",
+        c.request("GET", f"/documents/{text_upload['document_id']}"),
+        lambda d: d.get("file_format") == "text" and d["page_count"] >= 1,
+    )
+    c.check(
+        "纯文本知识点来源标注为「第 N 段」",
+        all("段" in (k.get("section_title") or "") for k in text_detail["knowledge_points"]),
+        f"→ {[k.get('section_title') for k in text_detail['knowledge_points']]}",
+    )
+    c.expect_error(
+        "粘贴空文本被拒绝",
+        c.request("POST", "/documents/text", {"course_id": course_id, "content": "   "}),
+        1007,
+    )
+
+    # 图片识别：会真实调用视觉模型（联网），默认跳过，需要时用 E2E_IMAGE=1 打开
+    if os.getenv("E2E_IMAGE") == "1":
+        img_upload = c.expect_ok(
+            "上传图片识别成功",
+            c.upload(
+                "/documents/upload",
+                {"course_id": str(course_id)},
+                "笔记.png",
+                build_png(),
+                "image/png",
+            ),
+            lambda d: d["status"] == "parsed" and d["knowledge_count"] > 0,
+        )
+        img_detail = c.expect_ok(
+            "图片文档标记来源格式为 image",
+            c.request("GET", f"/documents/{img_upload['document_id']}"),
+            lambda d: d.get("file_format") == "image" and d["page_count"] == 1,
+        )
+        c.check(
+            "图片知识点来源标注为「第 1 图」",
+            all("图" in (k.get("section_title") or "") for k in img_detail["knowledge_points"]),
+            f"→ {[k.get('section_title') for k in img_detail['knowledge_points']]}",
+        )
+    else:
+        print("  [SKIP] 图片识别（需联网调视觉模型，设 E2E_IMAGE=1 开启）")
 
     doc = c.expect_ok(
         "文档详情字段完整",
         c.request("GET", f"/documents/{doc_id}"),
-        lambda d: d["page_count"] == 3 and bool(d["summary"]) and len(d["knowledge_points"]) == 3,
+        lambda d: d["page_count"] == 3 and bool(d["summary"]) and len(d["knowledge_points"]) > 0,
     )
     c.check("文档摘要非空", bool(doc["summary"]), f"→ {doc['summary']!r}")
 
     c.expect_error(
-        "非 PDF 扩展名被拦截（1008）",
-        c.upload("/documents/upload", {"course_id": str(course_id)}, "笔记.txt", b"hello", "text/plain"),
+        "不支持的扩展名被拦截（1008）",
+        c.upload("/documents/upload", {"course_id": str(course_id)}, "笔记.pptx", b"hello", "application/octet-stream"),
+        1008,
+    )
+    c.expect_error(
+        "可执行文件被拦截（1008）",
+        c.upload("/documents/upload", {"course_id": str(course_id)}, "a.exe", b"MZ\x90\x00", "application/octet-stream"),
         1008,
     )
     c.expect_error(
@@ -238,7 +380,7 @@ def run(base: str) -> int:
     knowledge = c.expect_ok(
         "知识点列表带 page_start/page_end",
         c.request("GET", f"/documents/{doc_id}/knowledge"),
-        lambda d: len(d) == 3 and all("page_start" in k and "favorited" in k for k in d),
+        lambda d: len(d) > 0 and all("page_start" in k and "favorited" in k for k in d),
     )
     kp_id = knowledge[0]["id"]
     c.check("标题取自正文首句", bool(knowledge[0]["title"]), f"→ {knowledge[0]['title']}")
@@ -353,7 +495,11 @@ def run(base: str) -> int:
         c.request("GET", "/statistics/summary"),
         lambda d: d["total_answered"] == 2 and d["correct_rate"] == 0.5,
     )
-    c.check("课程进度带知识点数", stats["courses"][0]["knowledge_count"] == 3, f"→ {stats['courses']}")
+    c.check(
+        "课程进度带知识点数",
+        stats["courses"][0]["knowledge_count"] > 0,
+        f"→ {stats['courses']}",
+    )
     checkin1 = c.expect_ok(
         "首次打卡", c.request("POST", "/checkin"), lambda d: d["checked_in_today"] is True and d["streak_days"] == 1
     )
@@ -368,6 +514,28 @@ def run(base: str) -> int:
     print("\n⑨ 删除与级联")
     c.expect_ok("删除文档", c.request("DELETE", f"/documents/{doc_id}"), lambda d: d["deleted"] is True)
     c.expect_error("删除后详情返回 1002", c.request("GET", f"/documents/{doc_id}"), 1002)
+    # 多格式文档也要逐个删除，最后课程下应无残留
+    c.expect_ok(
+        "删除 Markdown 文档",
+        c.request("DELETE", f"/documents/{md_upload['document_id']}"),
+        lambda d: d["deleted"] is True,
+    )
+    c.expect_ok(
+        "删除 Word 文档",
+        c.request("DELETE", f"/documents/{docx_upload['document_id']}"),
+        lambda d: d["deleted"] is True,
+    )
+    c.expect_ok(
+        "删除纯文本文档",
+        c.request("DELETE", f"/documents/{text_upload['document_id']}"),
+        lambda d: d["deleted"] is True,
+    )
+    if os.getenv("E2E_IMAGE") == "1":
+        c.expect_ok(
+            "删除图片文档",
+            c.request("DELETE", f"/documents/{img_upload['document_id']}"),
+            lambda d: d["deleted"] is True,
+        )
     c.expect_ok("课程下文档数归零", c.request("GET", f"/courses/{course_id}"), lambda d: d["document_count"] == 0)
     c.expect_ok("删除课程", c.request("DELETE", f"/courses/{course_id}"), lambda d: d["deleted_documents"] == 0)
     c.expect_ok("课程列表清空", c.request("GET", "/courses"), lambda d: d == [])

@@ -74,7 +74,7 @@ def update_course(course_id: int, user_id: int, name: str = None, description: s
 
 def delete_course(course_id: int, user_id: int) -> dict:
     """删除课程：软删课程与文档，并清理文件与关联数据。"""
-    from .document_service import purge_document_related   # 延迟导入避免循环依赖
+    from .document_service import purge_document_related, remove_document_file
 
     course = get_owned_course(course_id, user_id)
     documents = db.session.execute(
@@ -87,4 +87,6 @@ def delete_course(course_id: int, user_id: int) -> dict:
 
     course.deleted_at = utcnow()
     db.session.commit()
+    for doc in documents:
+        remove_document_file(doc)
     return {"id": course.id, "deleted_documents": len(documents)}

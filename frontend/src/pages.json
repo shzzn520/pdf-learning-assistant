@@ -7,6 +7,17 @@
     { "path": "pages/practice/index", "style": { "navigationBarTitleText": "智能练习" } },
     { "path": "pages/mistakes/index", "style": { "navigationBarTitleText": "错题本", "enablePullDownRefresh": true } },
     { "path": "pages/review/index", "style": { "navigationBarTitleText": "今日复习", "enablePullDownRefresh": true } },
+    { "path": "pages/study-tools/index", "style": { "navigationBarTitleText": "学习工具箱" } },
+    { "path": "pages/study-tools/flashcards", "style": { "navigationBarTitleText": "记忆卡片" } },
+    { "path": "pages/study-tools/graph", "style": { "navigationBarTitleText": "知识图谱" } },
+    { "path": "pages/study-tools/mindmap", "style": { "navigationBarTitleText": "思维导图" } },
+    { "path": "pages/study-tools/exam", "style": { "navigationBarTitleText": "限时模拟考" } },
+    { "path": "pages/study-tools/tutor", "style": { "navigationBarTitleText": "苏格拉底辅导" } },
+    { "path": "pages/study-tools/notes", "style": { "navigationBarTitleText": "文档笔记" } },
+    { "path": "pages/study-tools/focus", "style": { "navigationBarTitleText": "专注计时" } },
+    { "path": "pages/study-tools/report", "style": { "navigationBarTitleText": "学情报告" } },
+    { "path": "pages/social/index", "style": { "navigationBarTitleText": "好友与排行", "enablePullDownRefresh": true } },
+    { "path": "pages/chat/index", "style": { "navigationBarTitleText": "聊天" } },
     { "path": "pages/profile/index", "style": { "navigationBarTitleText": "个人中心", "enablePullDownRefresh": true } }
   ],
   "globalStyle": {

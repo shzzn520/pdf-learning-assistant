@@ -8,7 +8,8 @@
     "build:mp-weixin": "uni build -p mp-weixin",
     "dev:h5": "uni -p h5",
     "build:h5": "uni build -p h5",
-    "type-check": "tsc --noEmit"
+    "type-check": "tsc --noEmit",
+    "build:lan": "node scripts/sync-lan-ip.mjs"
   },
   "dependencies": {
     "@dcloudio/uni-app": "3.0.0-alpha-5030820261124002",

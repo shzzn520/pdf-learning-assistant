@@ -1,0 +1,863 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>动效全集演示 · 29 种</title>
+<style>
+  :root {
+    --primary: #0F766E;
+    --accent: #EA580C;
+    --bg: #F4F8F7;
+    --card: #FFFFFF;
+    --text: #14302D;
+    --muted: #6B8280;
+    --border: #E3EDEB;
+    --radius: 14px;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0; padding: 24px 16px 70px;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--bg); color: var(--text); line-height: 1.5;
+  }
+  .wrap { max-width: 440px; margin: 0 auto; }
+  header { margin-bottom: 20px; }
+  h1 { font-size: 20px; font-weight: 600; margin: 0 0 6px; }
+  header p { font-size: 13px; color: var(--muted); margin: 0; }
+  section { margin-bottom: 22px; }
+  h2 {
+    font-size: 12px; font-weight: 600; color: var(--muted);
+    margin: 0 0 8px; padding-left: 2px; letter-spacing: .04em;
+  }
+  .card {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 16px;
+  }
+  .item { padding: 12px 0; border-bottom: 1px dashed var(--border); }
+  .item:last-child { border-bottom: none; padding-bottom: 0; }
+  .item:first-child { padding-top: 0; }
+  .name { font-size: 13px; font-weight: 600; margin: 0 0 8px; }
+  .name span { font-weight: 400; color: var(--muted); font-size: 12px; margin-left: 6px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+
+  .btn {
+    position: relative; overflow: hidden;
+    display: flex; align-items: center; justify-content: center;
+    height: 44px; width: 100%;
+    border: none; border-radius: 9px;
+    background: var(--primary); color: #fff;
+    font-size: 14px; font-weight: 600; font-family: inherit;
+    cursor: pointer; user-select: none;
+    transition: transform 260ms cubic-bezier(.34,1.56,.64,1);
+  }
+  .btn:active { transform: scale(.94); transition-duration: 90ms; }
+  .btn.ghost { background: #fff; color: var(--primary); box-shadow: inset 0 0 0 2px var(--primary); }
+  .btn.sm { height: 36px; font-size: 13px; border-radius: 8px; }
+  .btn.glow { overflow: visible; }
+
+  /* 1 交错上浮 */
+  .stage { display: flex; flex-direction: column; gap: 8px; }
+  .chip {
+    background: var(--bg); border-radius: 9px; padding: 11px 14px;
+    font-size: 12px; color: var(--muted);
+  }
+  .chip b { color: var(--text); font-size: 15px; }
+  .enter { animation: enterUp 800ms cubic-bezier(.22,1,.36,1) both; }
+  @keyframes enterUp { from { opacity:0; transform: translateY(20px); } to { opacity:1; transform:none; } }
+  .d1 { animation-delay: 70ms; } .d2 { animation-delay: 140ms; } .d3 { animation-delay: 210ms; }
+
+  /* 2 缩放淡入 */
+  .box-zoom { height: 56px; border-radius: 10px; background: var(--primary); color:#fff;
+    display:flex; align-items:center; justify-content:center; font-size:13px; font-weight:600; }
+  .pop { animation: popIn 620ms cubic-bezier(.34,1.56,.64,1) both; }
+  @keyframes popIn { from { opacity:0; transform: scale(.82); } to { opacity:1; transform:none; } }
+
+  /* 3 左滑入场 */
+  .slide { animation: slideIn 620ms cubic-bezier(.22,1,.36,1) both; }
+  @keyframes slideIn { from { opacity:0; transform: translateX(-32px); } to { opacity:1; transform:none; } }
+
+  /* 4 涟漪 */
+  .ripple { position:absolute; border-radius:50%; background:rgba(255,255,255,.55);
+    transform:scale(0); pointer-events:none; animation: rippleOut 850ms cubic-bezier(.22,1,.36,1) both; }
+  .ghost .ripple { background: rgba(15,118,110,.3); }
+  @keyframes rippleOut { 0%{ transform:scale(0); opacity:.85 } 100%{ transform:scale(1); opacity:0 } }
+
+  /* 5 火花 */
+  .layer { position:absolute; left:50%; top:50%; width:0; height:0; pointer-events:none; }
+  .arm { position:absolute; left:0; top:0; width:0; height:0; transform-origin:0 0; }
+  .core { position:absolute; left:0; top:-2px; width:15px; height:4px; border-radius:99px;
+    background:#fff; transform-origin:0 50%; animation: sparkOut 700ms cubic-bezier(.22,1,.36,1) both; }
+  @keyframes sparkOut {
+    0%{ opacity:0; transform: translateX(6px) scaleX(1) } 20%{ opacity:1 }
+    60%{ opacity:.85 } 100%{ opacity:0; transform: translateX(42px) scaleX(.18) }
+  }
+
+  /* 6 环形波 */
+  .ring { position:absolute; width:38px; height:38px; margin:-19px 0 0 -19px;
+    border:2px solid rgba(255,255,255,.85); border-radius:50%;
+    animation: ringOut 950ms cubic-bezier(.22,1,.36,1) both; }
+  @keyframes ringOut { 0%{ transform:scale(.2); opacity:.95 } 100%{ transform:scale(1.7); opacity:0 } }
+
+  /* 7 粒子 */
+  .particle { position:absolute; border-radius:50%; background:#fff;
+    animation: particleOut 780ms cubic-bezier(.22,1,.36,1) both; }
+  @keyframes particleOut {
+    0%{ transform: translate(0,0) scale(1); opacity:1 }
+    100%{ transform: translate(var(--dx), var(--dy)) scale(.2); opacity:0 }
+  }
+
+  /* 8 光晕 */
+  .glowRing { position:absolute; inset:0; border-radius:9px; pointer-events:none;
+    animation: glowOut 760ms ease-out both; }
+  @keyframes glowOut {
+    0%{ box-shadow: 0 0 0 0 rgba(15,118,110,.6) }
+    100%{ box-shadow: 0 0 0 18px rgba(15,118,110,0) }
+  }
+
+  /* 9 抖动 */
+  .shake { animation: shakeIt 420ms cubic-bezier(.36,.07,.19,.97) both; }
+  @keyframes shakeIt {
+    0%,100%{ transform: translateX(0) } 15%{ transform: translateX(-6px) }
+    30%{ transform: translateX(5px) } 45%{ transform: translateX(-4px) }
+    60%{ transform: translateX(3px) } 80%{ transform: translateX(-2px) }
+  }
+
+  /* 10 长按蓄力 */
+  .hold {
+    position: relative; height: 44px; border-radius: 99px;
+    background: #E7EFEE; overflow: hidden; display:flex; align-items:center; justify-content:center;
+    font-size: 13px; font-weight: 600; color: var(--primary); cursor: pointer; user-select: none;
+  }
+  .holdFill {
+    position: absolute; left:0; top:0; height:100%; width:0;
+    background: var(--primary); transition: width 60ms linear;
+  }
+  .holdText { position: relative; z-index: 1; }
+
+  /* 11 双击爱心 */
+  .heartArea {
+    height: 80px; border-radius: 10px; background: var(--bg);
+    display:flex; align-items:center; justify-content:center;
+    font-size: 12px; color: var(--muted); position: relative; overflow: hidden; cursor: pointer;
+  }
+  .heart {
+    position:absolute; font-size: 26px; color: #E11D48; pointer-events:none;
+    animation: heartPop 800ms cubic-bezier(.34,1.56,.64,1) both;
+  }
+  @keyframes heartPop {
+    0%{ transform: translate(-50%,-50%) scale(0); opacity:0 }
+    25%{ transform: translate(-50%,-50%) scale(1.25); opacity:1 }
+    60%{ transform: translate(-50%,-70%) scale(1); opacity:1 }
+    100%{ transform: translate(-50%,-160%) scale(.85); opacity:0 }
+  }
+
+  /* 12 底部弹层 */
+  .maskDemo { position: relative; height: 130px; border-radius: 10px; background: var(--bg); overflow: hidden; }
+  .maskDemo .sheetMask {
+    position:absolute; inset:0; background: rgba(19,78,74,.4);
+    display:flex; align-items:flex-end; animation: fadeIn 200ms ease both;
+  }
+  .maskDemo .sheetBody {
+    width:100%; background:#fff; border-radius: 12px 12px 0 0; padding: 14px;
+    font-size: 13px; color: var(--muted); animation: sheetUp 320ms cubic-bezier(.22,1,.36,1) both;
+  }
+  @keyframes fadeIn { from{ opacity:0 } to{ opacity:1 } }
+  @keyframes sheetUp { from{ transform: translateY(100%) } to{ transform: none } }
+
+  /* 13 交叉淡入 */
+  .crossDemo { position: relative; height: 56px; border-radius: 10px; overflow: hidden; }
+  .crossA, .crossB {
+    position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
+    font-size: 13px; font-weight: 600; color:#fff;
+  }
+  .crossA { background: var(--primary); }
+  .crossB { background: var(--accent); opacity: 0; }
+  .crossB.on { animation: crossIn 500ms ease both; }
+  @keyframes crossIn { from{ opacity:0 } to{ opacity:1 } }
+
+  /* 14 缩放舞台 */
+  .stageDemo { position: relative; height: 120px; background: var(--bg); border-radius: 10px; overflow: hidden; }
+  .miniCard {
+    position:absolute; left: 16px; top: 34px; width: 120px; height: 52px;
+    background:#fff; border-radius: 8px; box-shadow: 0 2px 8px rgba(20,48,45,.08);
+    display:flex; align-items:center; justify-content:center; font-size: 12px; color: var(--muted);
+    transition: all 420ms cubic-bezier(.22,1,.36,1);
+  }
+  .miniCard.zoom {
+    left: 50%; top: 50%; width: 78%; height: 84%;
+    transform: translate(-50%,-50%) scale(1);
+    font-size: 14px; color: var(--text);
+  }
+
+  /* 15 骨架屏 */
+  .sk { display:flex; flex-direction:column; gap:7px; }
+  .skLine { height:11px; border-radius:6px;
+    background: linear-gradient(90deg,#EEF3F2 25%,#E2EAE9 37%,#EEF3F2 63%);
+    background-size: 400% 100%; animation: shimmer 1.4s ease infinite; }
+  .w80{ width:80% } .w55{ width:55% }
+  @keyframes shimmer { 0%{ background-position:100% 0 } 100%{ background-position:0 0 } }
+
+  /* 16 三点跳动 */
+  .dots { display:flex; gap:6px; align-items:center; height: 24px; }
+  .dots i {
+    width:8px; height:8px; border-radius:50%; background: var(--primary);
+    animation: bounceDot 1s ease-in-out infinite;
+  }
+  .dots i:nth-child(2){ animation-delay:.15s } .dots i:nth-child(3){ animation-delay:.3s }
+  @keyframes bounceDot {
+    0%,80%,100%{ transform: translateY(0); opacity:.35 }
+    40%{ transform: translateY(-7px); opacity:1 }
+  }
+
+  /* 17 呼吸脉冲 */
+  .pulse { width:14px; height:14px; border-radius:50%; background: var(--primary);
+    animation: breathe 1.6s ease-in-out infinite; }
+  @keyframes breathe {
+    0%,100%{ transform: scale(.8); opacity:.5; box-shadow: 0 0 0 0 rgba(15,118,110,.35) }
+    50%{ transform: scale(1); opacity:1; box-shadow: 0 0 0 10px rgba(15,118,110,0) }
+  }
+
+  /* 18 环形旋转 */
+  .spin { width:24px; height:24px; border-radius:50%;
+    border: 3px solid #DCEDEA; border-top-color: var(--primary);
+    animation: spinIt .8s linear infinite; }
+  @keyframes spinIt { to { transform: rotate(360deg) } }
+
+  /* 19 进度条 */
+  .track { height:8px; border-radius:99px; background:#E7EFEE; overflow:hidden; }
+  .fill { height:100%; width:0; border-radius:99px; background: var(--primary);
+    transition: width 1100ms cubic-bezier(.22,1,.36,1); }
+
+  /* 20 光泽扫过 */
+  .shine { position:relative; overflow:hidden; }
+  .shine::after {
+    content:""; position:absolute; top:0; left:-60%; width:40%; height:100%;
+    background: linear-gradient(100deg, transparent, rgba(255,255,255,.6), transparent);
+    transform: skewX(-18deg); pointer-events:none;
+  }
+  .shine.run::after { animation: sweep 1s ease-out both; }
+  @keyframes sweep { from{ left:-60% } to{ left:130% } }
+
+  /* 21 数字滚动 / 22 翻牌 */
+  .numRow { display:flex; align-items:flex-end; justify-content:space-between; }
+  .num { font-size: 30px; font-weight: 600; color: var(--primary); font-variant-numeric: tabular-nums; }
+  .flip { display:flex; gap:4px; }
+  .flipDigit {
+    width: 26px; height: 38px; border-radius: 6px; background: var(--primary);
+    color:#fff; font-size: 20px; font-weight: 600;
+    display:flex; align-items:center; justify-content:center;
+    overflow: hidden;
+  }
+  .flipDigit span { animation: flipIn 480ms cubic-bezier(.22,1,.36,1) both; }
+  @keyframes flipIn { from{ transform: translateY(-100%); opacity:0 } to{ transform:none; opacity:1 } }
+
+  /* 23 折叠展开 */
+  .foldHead {
+    display:flex; align-items:center; justify-content:space-between;
+    font-size:13px; font-weight:600; cursor:pointer; padding: 10px 0;
+  }
+  .foldHead .arrow { transition: transform 260ms ease; color: var(--muted); }
+  .foldHead.open .arrow { transform: rotate(180deg); }
+  .foldBody {
+    overflow: hidden; max-height: 0;
+    transition: max-height 340ms cubic-bezier(.22,1,.36,1), opacity 240ms ease;
+    opacity: 0; font-size: 12px; color: var(--muted); line-height: 1.7;
+  }
+  .foldBody.open { max-height: 120px; opacity: 1; }
+
+  /* 24 逐字模糊 */
+  .revealLine { font-size: 19px; font-weight: 600; min-height: 28px; }
+  .revealLine span {
+    display:inline-block; opacity:0; filter: blur(9px); transform: translateY(6px);
+    animation: revealIn 680ms cubic-bezier(.22,1,.36,1) both;
+  }
+  @keyframes revealIn { to { opacity:1; filter: blur(0); transform: none } }
+
+  /* 25 打字机 */
+  .typeLine { font-size: 14px; min-height: 22px; font-family: "SF Mono", Consolas, monospace; }
+  .caret { display:inline-block; width: 1px; height: 15px; background: var(--primary);
+    vertical-align: -2px; animation: blink 1s steps(1) infinite; }
+  @keyframes blink { 50% { opacity: 0 } }
+
+  /* 26 开关 */
+  .switch { width: 48px; height: 28px; border-radius: 99px; background:#D8E3E1;
+    position: relative; cursor: pointer; transition: background 220ms ease; }
+  .switch.on { background: var(--primary); }
+  .knob { position:absolute; top:3px; left:3px; width:22px; height:22px; border-radius:50%;
+    background:#fff; box-shadow: 0 1px 3px rgba(0,0,0,.2);
+    transition: transform 260ms cubic-bezier(.34,1.56,.64,1); }
+  .switch.on .knob { transform: translateX(20px); }
+
+  /* 27 复选打勾 */
+  .check { display:flex; align-items:center; gap:10px; cursor:pointer; font-size:13px; color: var(--muted); }
+  .checkBox { width:22px; height:22px; border-radius:6px; border: 2px solid #C9D8D5;
+    display:flex; align-items:center; justify-content:center; transition: all 200ms ease; }
+  .check.done .checkBox { background: var(--primary); border-color: var(--primary); }
+  .checkBox svg { width: 13px; height: 13px; }
+  .checkBox path {
+    stroke:#fff; stroke-width:2.4; fill:none; stroke-linecap:round; stroke-linejoin:round;
+    stroke-dasharray: 20; stroke-dashoffset: 20; transition: stroke-dashoffset 260ms ease 100ms;
+  }
+  .check.done .checkBox path { stroke-dashoffset: 0; }
+
+  /* 28 选项卡指示器 */
+  .tabs { position: relative; display:flex; background:#EFF4F3; border-radius: 9px; padding: 4px; }
+  .tabItem { flex:1; text-align:center; font-size:12px; padding: 7px 0; cursor:pointer;
+    color: var(--muted); position: relative; z-index:1; transition: color 200ms ease; }
+  .tabItem.active { color: var(--primary); font-weight: 600; }
+  .tabInd {
+    position:absolute; top:4px; bottom:4px; background:#fff; border-radius: 6px;
+    box-shadow: 0 1px 3px rgba(20,48,45,.08);
+    transition: left 300ms cubic-bezier(.22,1,.36,1), width 300ms cubic-bezier(.22,1,.36,1);
+  }
+
+  /* 29 左滑删除 */
+  .swipeRow { position: relative; height: 52px; border-radius: 9px; overflow: hidden; background:#FCEBEB; }
+  .swipeDel {
+    position:absolute; right:0; top:0; bottom:0; width: 76px;
+    background:#DC2626; color:#fff; font-size:12px;
+    display:flex; align-items:center; justify-content:center;
+  }
+  .swipeFront {
+    position:absolute; inset:0; background:#fff; border-radius: 9px;
+    display:flex; align-items:center; padding: 0 14px; font-size: 13px;
+    transition: transform 300ms cubic-bezier(.22,1,.36,1);
+  }
+  .swipeFront.open { transform: translateX(-76px); }
+
+  .row { display:flex; align-items:center; justify-content: space-between; gap: 10px; }
+  .muted { color: var(--muted); font-size: 12px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>动效全集 · 29 种</h1>
+    <p>分七类 · 能点的都可以点，有些会自动循环</p>
+  </header>
+
+  <!-- ===== 一、入场 ===== -->
+  <section>
+    <h2>一、入场动画 3 种</h2>
+    <div class="card">
+      <div class="item">
+        <p class="name">1. 交错上浮淡入 <span>每块延后 70ms</span></p>
+        <div class="stage" id="staggerStage">
+          <div class="chip enter">今日待复习 <b>12</b> 项</div>
+          <div class="chip enter d1">连续打卡 <b>6</b> 天</div>
+          <div class="chip enter d2">累计练习 <b>148</b> 次</div>
+          <div class="chip enter d3">正确率 <b>82%</b></div>
+        </div>
+        <button class="btn sm mt12" id="replayStagger" style="margin-top:10px">重播</button>
+      </div>
+
+      <div class="item">
+        <p class="name">2. 缩放淡入 <span>回弹曲线</span></p>
+        <div class="box-zoom" id="zoomBox">从 82% 弹到 100%</div>
+        <button class="btn sm ghost" id="replayZoom" style="margin-top:10px">重播</button>
+      </div>
+
+      <div class="item">
+        <p class="name">3. 左滑入场 <span>横向推入</span></p>
+        <div class="box-zoom" id="slideBox" style="background:#0B5A54">从左侧 32px 外滑入</div>
+        <button class="btn sm ghost" id="replaySlide" style="margin-top:10px">重播</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== 二、点击 ===== -->
+  <section>
+    <h2>二、点击反馈 8 种</h2>
+    <div class="card">
+      <div class="grid2">
+        <button class="btn" data-fx="ripple">4. 涟漪</button>
+        <button class="btn" data-fx="spark">5. 火花</button>
+        <button class="btn" data-fx="ring">6. 环形波</button>
+        <button class="btn" data-fx="particle">7. 粒子</button>
+        <button class="btn glow" data-fx="glow">8. 光晕</button>
+        <button class="btn ghost" data-fx="shake">9. 抖动</button>
+      </div>
+
+      <div class="item" style="margin-top:12px">
+        <p class="name">10. 长按蓄力 <span>按住不放，填满触发</span></p>
+        <div class="hold" id="holdBtn">
+          <div class="holdFill" id="holdFill"></div>
+          <span class="holdText" id="holdText">按住不放</span>
+        </div>
+      </div>
+
+      <div class="item">
+        <p class="name">11. 双击爱心 <span>在方框内双击</span></p>
+        <div class="heartArea" id="heartArea">双击这里试试</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== 三、转场 ===== -->
+  <section>
+    <h2>三、转场与弹层 3 种</h2>
+    <div class="card">
+      <div class="item">
+        <p class="name">12. 底部弹层滑入 <span>遮罩淡入 + 面板上移</span></p>
+        <div class="maskDemo" id="sheetDemo"></div>
+        <button class="btn sm" id="openSheet" style="margin-top:10px">打开弹层</button>
+      </div>
+
+      <div class="item">
+        <p class="name">13. 交叉淡入淡出 <span>新旧内容交替</span></p>
+        <div class="crossDemo">
+          <div class="crossA">页面 A</div>
+          <div class="crossB" id="crossB">页面 B</div>
+        </div>
+        <button class="btn sm ghost" id="runCross" style="margin-top:10px">切换到 B</button>
+      </div>
+
+      <div class="item">
+        <p class="name">14. 缩放舞台 <span>小卡片放大成详情</span></p>
+        <div class="stageDemo">
+          <div class="miniCard" id="miniCard">课程卡片</div>
+        </div>
+        <button class="btn sm ghost" id="runZoom" style="margin-top:10px">放大</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== 四、加载 ===== -->
+  <section>
+    <h2>四、加载状态 4 种</h2>
+    <div class="card">
+      <div class="item">
+        <p class="name">15. 骨架屏 <span>循环高光</span></p>
+        <div class="sk">
+          <div class="skLine w80"></div>
+          <div class="skLine"></div>
+          <div class="skLine w55"></div>
+        </div>
+      </div>
+      <div class="item">
+        <p class="name">16. 三点跳动</p>
+        <div class="dots"><i></i><i></i><i></i></div>
+      </div>
+      <div class="item">
+        <p class="name">17. 呼吸脉冲</p>
+        <div class="pulse"></div>
+      </div>
+      <div class="item">
+        <p class="name">18. 环形旋转</p>
+        <div class="spin"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== 五、内容 ===== -->
+  <section>
+    <h2>五、内容与数值 5 种</h2>
+    <div class="card">
+      <div class="item">
+        <p class="name">19. 进度条增长</p>
+        <div class="track"><div class="fill" id="fill"></div></div>
+        <button class="btn sm mt12" id="runProgress" style="margin-top:10px">重新填充</button>
+      </div>
+
+      <div class="item">
+        <p class="name">20. 光泽扫过</p>
+        <button class="btn shine" id="runShine">扫一次光</button>
+      </div>
+
+      <div class="item">
+        <p class="name">21. 数字滚动 <span>expo 缓动</span></p>
+        <div class="row">
+          <span class="num" id="num">0</span>
+          <button class="btn sm ghost" id="runNum" style="width:auto;padding:0 16px;margin-left:auto">重播</button>
+        </div>
+      </div>
+
+      <div class="item">
+        <p class="name">22. 数字翻牌 <span>逐位落入</span></p>
+        <div class="row">
+          <div class="flip" id="flip"></div>
+          <button class="btn sm ghost" id="runFlip" style="width:auto;padding:0 16px">重播</button>
+        </div>
+      </div>
+
+      <div class="item">
+        <p class="name">23. 折叠展开 <span>点标题切换</span></p>
+        <div class="foldHead" id="foldHead">
+          <span>知识点详情</span>
+          <span class="arrow">▾</span>
+        </div>
+        <div class="foldBody" id="foldBody">
+          高度从 0 平滑过渡到内容高度，配合透明度渐显，避免内容"突然出现"。
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== 六、文字 ===== -->
+  <section>
+    <h2>六、文字 2 种</h2>
+    <div class="card">
+      <div class="item">
+        <p class="name">24. 逐字模糊渐显</p>
+        <div class="revealLine" id="revealLine"></div>
+        <button class="btn sm ghost" id="runReveal" style="margin-top:10px">重播</button>
+      </div>
+      <div class="item">
+        <p class="name">25. 打字机 <span>带闪烁光标</span></p>
+        <div class="typeLine" id="typeLine"></div>
+        <button class="btn sm ghost" id="runType" style="margin-top:10px">重播</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== 七、控件 ===== -->
+  <section>
+    <h2>七、控件交互 4 种</h2>
+    <div class="card">
+      <div class="item">
+        <p class="name">26. 开关滑动</p>
+        <div class="switch" id="switch"><div class="knob"></div></div>
+      </div>
+
+      <div class="item">
+        <p class="name">27. 复选打勾 <span>勾沿路径画出</span></p>
+        <div class="check" id="check">
+          <div class="checkBox">
+            <svg viewBox="0 0 16 16"><path d="M3 8.5 L6.5 12 L13 4.5"/></svg>
+          </div>
+          <span>已读完这一章</span>
+        </div>
+      </div>
+
+      <div class="item">
+        <p class="name">28. 选项卡指示器滑动</p>
+        <div class="tabs" id="tabs">
+          <div class="tabInd" id="tabInd"></div>
+          <div class="tabItem active">全部</div>
+          <div class="tabItem">未掌握</div>
+          <div class="tabItem">已收藏</div>
+        </div>
+      </div>
+
+      <div class="item">
+        <p class="name">29. 左滑删除 <span>点一下触发</span></p>
+        <div class="swipeRow">
+          <div class="swipeDel">删除</div>
+          <div class="swipeFront" id="swipeFront">错题：二叉树的中序遍历</div>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script>
+  /* ---------- 1~3 入场重播 ---------- */
+  function restart(el, cls) {
+    el.classList.remove(cls);
+    void el.offsetWidth;
+    el.classList.add(cls);
+  }
+
+  const staggerStage = document.getElementById('staggerStage');
+  document.getElementById('replayStagger').addEventListener('click', function () {
+    Array.from(staggerStage.children).forEach(function (el, i) {
+      el.className = 'chip';
+      void el.offsetWidth;
+      el.className = 'chip enter' + (i ? ' d' + i : '');
+    });
+  });
+  document.getElementById('replayZoom').addEventListener('click', function () { restart(document.getElementById('zoomBox'), 'pop'); });
+  document.getElementById('replaySlide').addEventListener('click', function () { restart(document.getElementById('slideBox'), 'slide'); });
+
+  /* ---------- 4~9 点击效果 ---------- */
+  function layerOn(btn, cls) {
+    const l = document.createElement('div');
+    l.className = 'layer ' + cls;
+    btn.appendChild(l);
+    return l;
+  }
+
+  document.querySelectorAll('[data-fx]').forEach(function (btn) {
+    btn.addEventListener('pointerdown', function (e) {
+      const fx = btn.dataset.fx;
+      const r = btn.getBoundingClientRect();
+
+      if (fx === 'ripple') {
+        const d = Math.max(r.width, r.height) * 2;
+        const s = document.createElement('span');
+        s.className = 'ripple';
+        s.style.width = s.style.height = d + 'px';
+        s.style.left = (e.clientX - r.left - d / 2) + 'px';
+        s.style.top = (e.clientY - r.top - d / 2) + 'px';
+        btn.appendChild(s);
+        setTimeout(function () { s.remove(); }, 900);
+      }
+
+      if (fx === 'spark') {
+        const l = layerOn(btn, '');
+        for (let i = 0; i < 8; i++) {
+          const arm = document.createElement('div');
+          arm.className = 'arm';
+          arm.style.transform = 'rotate(' + i * 45 + 'deg)';
+          const core = document.createElement('i');
+          core.className = 'core';
+          arm.appendChild(core);
+          l.appendChild(arm);
+        }
+        setTimeout(function () { l.remove(); }, 800);
+      }
+
+      if (fx === 'ring') {
+        const l = layerOn(btn, '');
+        for (let i = 0; i < 3; i++) {
+          const ring = document.createElement('span');
+          ring.className = 'ring';
+          ring.style.animationDelay = i * 130 + 'ms';
+          l.appendChild(ring);
+        }
+        setTimeout(function () { l.remove(); }, 1200);
+      }
+
+      if (fx === 'particle') {
+        const l = layerOn(btn, '');
+        for (let i = 0; i < 14; i++) {
+          const a = (Math.PI * 2 * i) / 14 + (Math.random() - .5) * .5;
+          const dist = 30 + Math.random() * 34;
+          const p = document.createElement('span');
+          p.className = 'particle';
+          p.style.setProperty('--dx', (Math.cos(a) * dist).toFixed(1) + 'px');
+          p.style.setProperty('--dy', (Math.sin(a) * dist).toFixed(1) + 'px');
+          const size = 3 + Math.random() * 4;
+          p.style.width = p.style.height = size + 'px';
+          p.style.margin = (-size / 2) + 'px 0 0 ' + (-size / 2) + 'px';
+          p.style.animationDelay = (Math.random() * 70).toFixed(0) + 'ms';
+          l.appendChild(p);
+        }
+        setTimeout(function () { l.remove(); }, 900);
+      }
+
+      if (fx === 'glow') {
+        const g = document.createElement('div');
+        g.className = 'glowRing';
+        btn.appendChild(g);
+        setTimeout(function () { g.remove(); }, 800);
+      }
+
+      if (fx === 'shake') {
+        btn.classList.remove('shake');
+        void btn.offsetWidth;
+        btn.classList.add('shake');
+        setTimeout(function () { btn.classList.remove('shake'); }, 460);
+      }
+    });
+  });
+
+  /* ---------- 10 长按蓄力 ---------- */
+  (function () {
+    const btn = document.getElementById('holdBtn');
+    const fillEl = document.getElementById('holdFill');
+    const textEl = document.getElementById('holdText');
+    let raf = null, t0 = 0, holding = false;
+    const TOTAL = 1200;
+
+    function step(t) {
+      const p = Math.min(1, (t - t0) / TOTAL);
+      fillEl.style.width = (p * 100) + '%';
+      textEl.textContent = p >= 1 ? '触发成功' : '蓄力 ' + Math.round(p * 100) + '%';
+      if (p < 1 && holding) raf = requestAnimationFrame(step);
+    }
+    function start() {
+      holding = true; t0 = performance.now();
+      fillEl.style.transition = 'none';
+      raf = requestAnimationFrame(step);
+    }
+    function end() {
+      holding = false;
+      if (raf) cancelAnimationFrame(raf);
+      setTimeout(function () {
+        fillEl.style.transition = 'width 260ms ease';
+        fillEl.style.width = '0%';
+        textEl.textContent = '按住不放';
+      }, 400);
+    }
+    btn.addEventListener('pointerdown', start);
+    btn.addEventListener('pointerup', end);
+    btn.addEventListener('pointerleave', end);
+  })();
+
+  /* ---------- 11 双击爱心 ---------- */
+  (function () {
+    const area = document.getElementById('heartArea');
+    area.addEventListener('dblclick', function (e) {
+      const r = area.getBoundingClientRect();
+      const h = document.createElement('span');
+      h.className = 'heart';
+      h.textContent = '♥';
+      h.style.left = (e.clientX - r.left) + 'px';
+      h.style.top = (e.clientY - r.top) + 'px';
+      area.appendChild(h);
+      setTimeout(function () { h.remove(); }, 850);
+    });
+  })();
+
+  /* ---------- 12 底部弹层 ---------- */
+  (function () {
+    const host = document.getElementById('sheetDemo');
+    document.getElementById('openSheet').addEventListener('click', function () {
+      host.innerHTML = '';
+      const mask = document.createElement('div');
+      mask.className = 'sheetMask';
+      mask.innerHTML = '<div class="sheetBody">这是从底部滑上来的面板，点遮罩关闭</div>';
+      mask.addEventListener('click', function () { host.innerHTML = ''; });
+      host.appendChild(mask);
+    });
+  })();
+
+  /* ---------- 13 交叉淡入 ---------- */
+  document.getElementById('runCross').addEventListener('click', function () {
+    const b = document.getElementById('crossB');
+    b.classList.remove('on');
+    void b.offsetWidth;
+    b.classList.add('on');
+  });
+
+  /* ---------- 14 缩放舞台 ---------- */
+  document.getElementById('runZoom').addEventListener('click', function () {
+    const c = document.getElementById('miniCard');
+    c.classList.toggle('zoom');
+    c.textContent = c.classList.contains('zoom') ? '详情页内容' : '课程卡片';
+  });
+
+  /* ---------- 19 进度条 ---------- */
+  document.getElementById('runProgress').addEventListener('click', function () {
+    const f = document.getElementById('fill');
+    f.style.transition = 'none';
+    f.style.width = '0';
+    void f.offsetWidth;
+    f.style.transition = 'width 1100ms cubic-bezier(.22,1,.36,1)';
+    f.style.width = '72%';
+  });
+
+  /* ---------- 20 光泽 ---------- */
+  document.getElementById('runShine').addEventListener('click', function () {
+    const b = document.getElementById('runShine');
+    b.classList.remove('run');
+    void b.offsetWidth;
+    b.classList.add('run');
+  });
+
+  /* ---------- 21 数字滚动 ---------- */
+  document.getElementById('runNum').addEventListener('click', function () {
+    const el = document.getElementById('num');
+    const to = 12, total = 1300, t0 = performance.now();
+    function frame(t) {
+      const p = Math.min(1, (t - t0) / total);
+      const e = 1 - Math.pow(2, -10 * p);
+      el.textContent = Math.round(to * (p >= 1 ? 1 : e));
+      if (p < 1) requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+  });
+
+  /* ---------- 22 翻牌 ---------- */
+  function runFlip() {
+    const host = document.getElementById('flip');
+    host.innerHTML = '';
+    const target = String(148);
+    Array.from(target).forEach(function (ch, i) {
+      const d = document.createElement('div');
+      d.className = 'flipDigit';
+      const s = document.createElement('span');
+      s.textContent = ch;
+      s.style.animationDelay = i * 90 + 'ms';
+      d.appendChild(s);
+      host.appendChild(d);
+    });
+  }
+  document.getElementById('runFlip').addEventListener('click', runFlip);
+
+  /* ---------- 23 折叠 ---------- */
+  document.getElementById('foldHead').addEventListener('click', function () {
+    this.classList.toggle('open');
+    document.getElementById('foldBody').classList.toggle('open');
+  });
+
+  /* ---------- 24 逐字模糊 ---------- */
+  const revealText = 'PDF 智能学习助手';
+  function runReveal() {
+    const host = document.getElementById('revealLine');
+    host.innerHTML = '';
+    Array.from(revealText).forEach(function (ch, i) {
+      const s = document.createElement('span');
+      s.textContent = ch === ' ' ? '\u00a0' : ch;
+      s.style.animationDelay = i * 65 + 'ms';
+      host.appendChild(s);
+    });
+  }
+  document.getElementById('runReveal').addEventListener('click', runReveal);
+
+  /* ---------- 25 打字机 ---------- */
+  (function () {
+    const host = document.getElementById('typeLine');
+    const text = '正在解析文档… 已提取 9 个知识点';
+    let timer = null;
+    function run() {
+      if (timer) clearInterval(timer);
+      host.innerHTML = '';
+      const span = document.createElement('span');
+      const caret = document.createElement('i');
+      caret.className = 'caret';
+      host.appendChild(span);
+      host.appendChild(caret);
+      let i = 0;
+      timer = setInterval(function () {
+        if (i >= text.length) { clearInterval(timer); return; }
+        span.textContent += text[i++];
+      }, 70);
+    }
+    document.getElementById('runType').addEventListener('click', run);
+    window.__runType = run;
+  })();
+
+  /* ---------- 26 开关 ---------- */
+  document.getElementById('switch').addEventListener('click', function () {
+    this.classList.toggle('on');
+  });
+
+  /* ---------- 27 复选 ---------- */
+  document.getElementById('check').addEventListener('click', function () {
+    this.classList.toggle('done');
+  });
+
+  /* ---------- 28 选项卡 ---------- */
+  (function () {
+    const tabs = document.getElementById('tabs');
+    const ind = document.getElementById('tabInd');
+    const items = tabs.querySelectorAll('.tabItem');
+    function moveTo(el) {
+      items.forEach(function (i) { i.classList.remove('active'); });
+      el.classList.add('active');
+      ind.style.left = el.offsetLeft + 'px';
+      ind.style.width = el.offsetWidth + 'px';
+    }
+    items.forEach(function (el) { el.addEventListener('click', function () { moveTo(el); }); });
+    requestAnimationFrame(function () { moveTo(items[0]); });
+  })();
+
+  /* ---------- 29 左滑删除 ---------- */
+  document.getElementById('swipeFront').addEventListener('click', function () {
+    this.classList.toggle('open');
+  });
+
+  /* ---------- 首屏自动跑一遍 ---------- */
+  window.addEventListener('load', function () {
+    setTimeout(runReveal, 250);
+    setTimeout(function () { document.getElementById('runNum').click(); }, 450);
+    setTimeout(runFlip, 700);
+    setTimeout(function () { document.getElementById('runProgress').click(); }, 900);
+    setTimeout(function () { window.__runType(); }, 1100);
+  });
+</script>
+</body>
+</html>

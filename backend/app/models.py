@@ -35,6 +35,8 @@ class User(TimestampMixin, db.Model):
     openid = db.Column(db.String(64), unique=True, nullable=True, comment="微信 openid")
     nickname = db.Column(db.String(100), nullable=False, default="同学")
     avatar_url = db.Column(db.String(500), nullable=True)
+    # 统一积分余额：打卡、复习完成、专注等行为的累计积分（流水见 point_ledgers）
+    points = db.Column(db.Integer, nullable=False, default=0, index=True)
 
     courses = db.relationship("Course", back_populates="user", lazy="dynamic")
 
@@ -43,6 +45,7 @@ class User(TimestampMixin, db.Model):
             "id": self.id,
             "nickname": self.nickname,
             "avatar_url": self.avatar_url,
+            "points": int(self.points or 0),
             "created_at": self.created_at.isoformat() if self.created_at else None,
         }
 
@@ -90,6 +93,8 @@ class Document(TimestampMixin, db.Model):
     file_size = db.Column(db.BigInteger, nullable=False, default=0)
     status = db.Column(db.String(20), nullable=False, default=STATUS_UPLOADED, index=True)
     page_count = db.Column(db.Integer, nullable=False, default=0)
+    file_format = db.Column(db.String(10), nullable=False, default="pdf", index=True,
+                            comment="来源格式 pdf/docx/md/text/image；page_count 的含义随格式而定")
     error_message = db.Column(db.Text, nullable=True)
     summary = db.Column(db.Text, nullable=True, comment="文档摘要（AI 生成）")
     deleted_at = db.Column(db.DateTime, nullable=True, index=True)
@@ -108,6 +113,7 @@ class Document(TimestampMixin, db.Model):
             "file_size": self.file_size,
             "status": self.status,
             "page_count": self.page_count,
+            "file_format": self.file_format,
             "summary": self.summary,
             "error_message": self.error_message,
             "created_at": self.created_at.isoformat() if self.created_at else None,
@@ -227,6 +233,7 @@ class ReviewTask(db.Model):
 
     def to_dict(self, overdue: bool = False) -> dict:
         kp = self.knowledge_point
+        doc = kp.document if kp else None
         return {
             "id": self.id,
             "knowledge_point_id": self.knowledge_point_id,
@@ -234,6 +241,8 @@ class ReviewTask(db.Model):
             "summary": kp.summary if kp else None,
             "page_start": kp.page_start if kp else None,
             "page_end": kp.page_end if kp else None,
+            # 来源格式：前端据此把「页」显示为「节」（Word/Markdown）
+            "file_format": doc.file_format if doc else None,
             "due_at": self.due_at.isoformat() if self.due_at else None,
             "status": self.status,
             "review_count": self.review_count,
@@ -268,3 +277,259 @@ class Checkin(db.Model):
     user_id = db.Column(BigIntPK, db.ForeignKey("users.id"), nullable=False, index=True)
     checkin_date = db.Column(db.Date, nullable=False, index=True)
     created_at = db.Column(db.DateTime, default=utcnow, nullable=False)
+
+
+class Flashcard(db.Model):
+    """知识点记忆卡片及个人间隔复习状态。"""
+
+    __tablename__ = "flashcards"
+    __table_args__ = (
+        db.UniqueConstraint("user_id", "knowledge_point_id", name="uq_flashcard_user_kp"),
+    )
+
+    id = db.Column(BigIntPK, primary_key=True, autoincrement=True)
+    user_id = db.Column(BigIntPK, db.ForeignKey("users.id"), nullable=False, index=True)
+    knowledge_point_id = db.Column(
+        BigIntPK, db.ForeignKey("knowledge_points.id"), nullable=False, index=True
+    )
+    front = db.Column(db.Text, nullable=False)
+    back = db.Column(db.Text, nullable=False)
+    due_at = db.Column(db.DateTime, nullable=False, default=utcnow, index=True)
+    repetitions = db.Column(db.Integer, nullable=False, default=0)
+    interval_days = db.Column(db.Integer, nullable=False, default=0)
+    last_rating = db.Column(db.String(10), nullable=True)
+    created_at = db.Column(db.DateTime, default=utcnow, nullable=False)
+    updated_at = db.Column(db.DateTime, default=utcnow, onupdate=utcnow, nullable=False)
+
+    knowledge_point = db.relationship("KnowledgePoint")
+
+
+class MockExam(db.Model):
+    """限时模拟考。"""
+
+    __tablename__ = "mock_exams"
+
+    STATUS_IN_PROGRESS = "in_progress"
+    STATUS_SUBMITTED = "submitted"
+    STATUS_TIMED_OUT = "timed_out"
+
+    id = db.Column(BigIntPK, primary_key=True, autoincrement=True)
+    user_id = db.Column(BigIntPK, db.ForeignKey("users.id"), nullable=False, index=True)
+    course_id = db.Column(BigIntPK, db.ForeignKey("courses.id"), nullable=False, index=True)
+    duration_minutes = db.Column(db.Integer, nullable=False)
+    status = db.Column(db.String(20), nullable=False, default=STATUS_IN_PROGRESS, index=True)
+    total_count = db.Column(db.Integer, nullable=False, default=0)
+    correct_count = db.Column(db.Integer, nullable=False, default=0)
+    score = db.Column(db.Integer, nullable=False, default=0)
+    started_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+    finished_at = db.Column(db.DateTime, nullable=True)
+    created_at = db.Column(db.DateTime, default=utcnow, nullable=False)
+
+    items = db.relationship("MockExamItem", back_populates="exam", cascade="all, delete-orphan")
+
+
+class MockExamItem(db.Model):
+    """模拟考题目与用户答案。"""
+
+    __tablename__ = "mock_exam_items"
+    __table_args__ = (db.UniqueConstraint("exam_id", "question_id", name="uq_exam_question"),)
+
+    id = db.Column(BigIntPK, primary_key=True, autoincrement=True)
+    exam_id = db.Column(BigIntPK, db.ForeignKey("mock_exams.id"), nullable=False, index=True)
+    question_id = db.Column(BigIntPK, db.ForeignKey("questions.id"), nullable=False, index=True)
+    order_index = db.Column(db.Integer, nullable=False)
+    user_answer = db.Column(db.Text, nullable=True)
+    is_correct = db.Column(db.Boolean, nullable=True)
+
+    exam = db.relationship("MockExam", back_populates="items")
+    question = db.relationship("Question")
+
+
+class TutorSession(db.Model):
+    """围绕一个知识点的苏格拉底式辅导会话。"""
+
+    __tablename__ = "tutor_sessions"
+
+    id = db.Column(BigIntPK, primary_key=True, autoincrement=True)
+    user_id = db.Column(BigIntPK, db.ForeignKey("users.id"), nullable=False, index=True)
+    knowledge_point_id = db.Column(
+        BigIntPK, db.ForeignKey("knowledge_points.id"), nullable=False, index=True
+    )
+    created_at = db.Column(db.DateTime, default=utcnow, nullable=False)
+    updated_at = db.Column(db.DateTime, default=utcnow, onupdate=utcnow, nullable=False)
+
+
+class TutorMessage(db.Model):
+    """辅导会话中的一条用户或助手消息。"""
+
+    __tablename__ = "tutor_messages"
+
+    id = db.Column(BigIntPK, primary_key=True, autoincrement=True)
+    session_id = db.Column(
+        BigIntPK, db.ForeignKey("tutor_sessions.id"), nullable=False, index=True
+    )
+    role = db.Column(db.String(10), nullable=False)
+    content = db.Column(db.Text, nullable=False)
+    created_at = db.Column(db.DateTime, default=utcnow, nullable=False)
+
+
+class DocumentNote(db.Model):
+    """用户在文档页码/章节位置保存的摘录与笔记。"""
+
+    __tablename__ = "document_notes"
+
+    id = db.Column(BigIntPK, primary_key=True, autoincrement=True)
+    user_id = db.Column(BigIntPK, db.ForeignKey("users.id"), nullable=False, index=True)
+    document_id = db.Column(BigIntPK, db.ForeignKey("documents.id"), nullable=False, index=True)
+    page_start = db.Column(db.Integer, nullable=False, default=1)
+    page_end = db.Column(db.Integer, nullable=False, default=1)
+    quote = db.Column(db.Text, nullable=True)
+    content = db.Column(db.Text, nullable=False)
+    created_at = db.Column(db.DateTime, default=utcnow, nullable=False)
+    updated_at = db.Column(db.DateTime, default=utcnow, onupdate=utcnow, nullable=False)
+
+
+class FocusSession(db.Model):
+    """个人专注计时记录与积分。"""
+
+    __tablename__ = "focus_sessions"
+
+    STATUS_ACTIVE = "active"
+    STATUS_COMPLETED = "completed"
+    STATUS_STOPPED = "stopped"
+
+    id = db.Column(BigIntPK, primary_key=True, autoincrement=True)
+    user_id = db.Column(BigIntPK, db.ForeignKey("users.id"), nullable=False, index=True)
+    planned_minutes = db.Column(db.Integer, nullable=False)
+    duration_seconds = db.Column(db.Integer, nullable=False, default=0)
+    points = db.Column(db.Integer, nullable=False, default=0)
+    status = db.Column(db.String(20), nullable=False, default=STATUS_ACTIVE, index=True)
+    started_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+    finished_at = db.Column(db.DateTime, nullable=True)
+
+
+class NotifySubscription(db.Model):
+    """微信订阅消息的订阅额度。
+
+    微信的订阅消息是「一次性」的：用户点一次允许，服务端只能下发一条。
+    因此这里用一个计数器 quota 记录剩余可下发次数，每发一条减一；
+    用户再次在前端点开关并同意授权时，quota 加一（可累加）。
+    """
+
+    __tablename__ = "notify_subscriptions"
+    __table_args__ = (
+        db.UniqueConstraint("user_id", "tmpl_id", name="uq_notify_user_tmpl"),
+    )
+
+    id = db.Column(BigIntPK, primary_key=True, autoincrement=True)
+    user_id = db.Column(BigIntPK, db.ForeignKey("users.id"), nullable=False, index=True)
+    tmpl_id = db.Column(db.String(64), nullable=False)
+    # 剩余可下发次数（一次性订阅每次授权 +1）
+    quota = db.Column(db.Integer, nullable=False, default=0)
+    last_subscribed_at = db.Column(db.DateTime, nullable=True)
+    last_sent_at = db.Column(db.DateTime, nullable=True)
+    created_at = db.Column(db.DateTime, default=utcnow, nullable=False)
+    updated_at = db.Column(db.DateTime, default=utcnow, onupdate=utcnow, nullable=False)
+
+    def to_dict(self) -> dict:
+        return {
+            "tmpl_id": self.tmpl_id,
+            "quota": self.quota,
+            "last_subscribed_at": self.last_subscribed_at.isoformat() if self.last_subscribed_at else None,
+            "last_sent_at": self.last_sent_at.isoformat() if self.last_sent_at else None,
+        }
+
+
+class PointLedger(db.Model):
+    """积分流水：记录每一次积分变化，并防止同一事件重复加分。
+
+    (user_id, reason, ref_key) 唯一：打卡按日期、复习完成按任务 ID、专注按会话 ID。
+    即使接口被重复调用，余额也只增加一次；前端展示的「+N」来自本表最新一条。
+    """
+
+    __tablename__ = "point_ledgers"
+    __table_args__ = (
+        db.UniqueConstraint("user_id", "reason", "ref_key", name="uq_point_user_reason_ref"),
+    )
+
+    id = db.Column(BigIntPK, primary_key=True, autoincrement=True)
+    user_id = db.Column(BigIntPK, db.ForeignKey("users.id"), nullable=False, index=True)
+    amount = db.Column(db.Integer, nullable=False)
+    reason = db.Column(db.String(32), nullable=False, index=True)
+    ref_key = db.Column(db.String(64), nullable=False)
+    # 记账后的余额，便于前端直接展示变化轨迹
+    balance_after = db.Column(db.Integer, nullable=False, default=0)
+    created_at = db.Column(db.DateTime, default=utcnow, nullable=False, index=True)
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "amount": int(self.amount or 0),
+            "reason": self.reason,
+            "balance_after": int(self.balance_after or 0),
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+        }
+
+
+class Friendship(db.Model):
+    """好友关系：A 发起申请写入一条 pending 记录，需对方确认后转为 accepted 才生效。
+
+    status 默认 accepted，保证 demo.db 中已有的历史好友关系在迁移后仍可直接使用。
+    """
+
+    STATUS_PENDING = "pending"
+    STATUS_ACCEPTED = "accepted"
+
+    __tablename__ = "friendships"
+    __table_args__ = (
+        db.UniqueConstraint("user_id", "friend_id", name="uq_friend_user_friend"),
+    )
+
+    id = db.Column(BigIntPK, primary_key=True, autoincrement=True)
+    user_id = db.Column(BigIntPK, db.ForeignKey("users.id"), nullable=False, index=True)
+    friend_id = db.Column(BigIntPK, db.ForeignKey("users.id"), nullable=False, index=True)
+    status = db.Column(db.String(20), nullable=False, default=STATUS_ACCEPTED, index=True)
+    created_at = db.Column(db.DateTime, default=utcnow, nullable=False)
+
+    friend = db.relationship("User", foreign_keys=[friend_id])
+
+
+class ChatConversation(db.Model):
+    """一对好友之间的聊天会话。
+
+    每个好友对只保留一条会话（user_id 固定为发起方，peer_id 为对方），
+    因此 (user_id, peer_id) 上有唯一约束，重复发起会复用同一会话。
+    """
+
+    __tablename__ = "chat_conversations"
+    __table_args__ = (
+        db.UniqueConstraint("user_id", "peer_id", name="uq_chat_user_peer"),
+    )
+
+    id = db.Column(BigIntPK, primary_key=True, autoincrement=True)
+    user_id = db.Column(BigIntPK, db.ForeignKey("users.id"), nullable=False, index=True)
+    peer_id = db.Column(BigIntPK, db.ForeignKey("users.id"), nullable=False, index=True)
+    last_message = db.Column(db.String(200), nullable=False, default="")
+    last_message_at = db.Column(db.DateTime, default=utcnow, nullable=False, index=True)
+    created_at = db.Column(db.DateTime, default=utcnow, nullable=False)
+
+    peer = db.relationship("User", foreign_keys=[peer_id])
+
+
+class ChatMessage(db.Model):
+    """会话中的一条消息。
+
+    reader_id 记录消息的接收方，用于统计未读数；读取后置为 NULL 表示已读。
+    """
+
+    __tablename__ = "chat_messages"
+
+    id = db.Column(BigIntPK, primary_key=True, autoincrement=True)
+    conversation_id = db.Column(
+        BigIntPK, db.ForeignKey("chat_conversations.id"), nullable=False, index=True
+    )
+    sender_id = db.Column(BigIntPK, db.ForeignKey("users.id"), nullable=False, index=True)
+    reader_id = db.Column(BigIntPK, db.ForeignKey("users.id"), nullable=True, index=True)
+    content = db.Column(db.Text, nullable=False)
+    created_at = db.Column(db.DateTime, default=utcnow, nullable=False, index=True)
+

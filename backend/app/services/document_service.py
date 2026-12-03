@@ -1,10 +1,12 @@
 """文档服务：保存文件 → 逐页解析 → 抽取知识点 → 落库。
 
-MVP 采用同步解析（TechDesign 6：长任务再接入 Celery），
+默认后台线程异步解析（PARSE_ASYNC=1）：上传请求只建档并返回 parsing，
+前端轮询 parse-status 获取结果；配置关闭时退回同步解析（单测使用）。
 解析失败不抛异常，而是落 status=failed + error_message，让前端能看到原因。
 """
 
 import os
+import threading
 import uuid
 
 from flask import current_app
@@ -14,14 +16,23 @@ from ..extensions import db
 from ..models import (
     AnswerRecord,
     Document,
+    DocumentNote,
     Favorite,
+    Flashcard,
     KnowledgePoint,
+    MockExam,
+    MockExamItem,
     Question,
     ReviewTask,
+    TutorMessage,
+    TutorSession,
     utcnow,
 )
-from . import ai_service, pdf_service
+from . import ai_service, document_parser
 from .course_service import get_owned_course
+
+# 粘贴文本的长度上限（与上传体积限制解耦，防止超大文本拖垮同步解析）
+MAX_TEXT_CHARS = 20000
 
 
 def _storage_dir() -> str:
@@ -31,20 +42,73 @@ def _storage_dir() -> str:
     return folder
 
 
+# 来源格式 → 知识点来源单位（前端据此显示「第 N 页/节/图/段」）
+_UNIT_BY_FORMAT = {
+    "pdf": "页",
+    "docx": "节",
+    "md": "节",
+    "image": "图",
+    "text": "段",
+}
+
+
+def _unit_of(file_format: str) -> str:
+    """取来源单位；未知格式按「节」兜底（与 Word/Markdown 一致）。"""
+    return _UNIT_BY_FORMAT.get(file_format, "节")
+
+
+def _parse_in_background(app, document_id: int, raw_data: bytes) -> None:
+    """后台线程入口：自带应用上下文，按 id 重新取文档后执行解析。
+
+    线程内不复用请求上下文的 db session（Flask-SQLAlchemy 按上下文隔离），
+    因此只传 document_id 与字节数据，不传 ORM 对象。
+    """
+    with app.app_context():
+        try:
+            doc = db.session.get(Document, document_id)
+            if doc is not None and doc.deleted_at is None:
+                _parse(doc, raw_data)
+        except Exception:                          # pragma: no cover - 兜底防线程静默退出
+            current_app.logger.exception("后台解析异常 doc_id=%s", document_id)
+
+
+def _dispatch_parse(doc: Document, raw_data: bytes) -> dict:
+    """按配置选择同步或异步解析，返回统一的上传响应体。"""
+    if current_app.config.get("PARSE_ASYNC", True):
+        # 先落 parsing 状态，前端上传响应即可明确「后台处理中」
+        doc.status = Document.STATUS_PARSING
+        db.session.commit()
+        # 后台线程持有 app 副本；上传请求立即返回，避免 20MB 文件触发 60s 超时
+        app = current_app._get_current_object()
+        threading.Thread(
+            target=_parse_in_background,
+            args=(app, doc.id, raw_data),
+            name=f"parse-doc-{doc.id}",
+            daemon=True,
+        ).start()
+        return {
+            "document_id": doc.id,
+            "status": Document.STATUS_PARSING,
+            "error_message": None,
+            "knowledge_count": 0,
+        }
+    return _parse(doc, raw_data)
+
+
 def create_and_parse(course_id: int, user_id: int, file_storage) -> dict:
-    """上传入口：校验 → 落盘（UUID 名）→ 建记录 → 同步解析。"""
+    """上传入口：校验 → 落盘（UUID 名）→ 建记录 → 按配置解析。"""
     course = get_owned_course(course_id, user_id)
 
-    original_name = (file_storage.filename or "").strip()
+    original_name = _clean_filename(file_storage.filename)
     data = file_storage.read()
-    pdf_service.validate_upload(
+    file_format = document_parser.validate_upload(
         original_name,
         len(data),
         data[:8],
         current_app.config["MAX_CONTENT_LENGTH"],
     )
 
-    stored_name = f"{uuid.uuid4().hex}.pdf"          # 禁止用原始文件名落盘
+    stored_name = f"{uuid.uuid4().hex}.{file_format}"   # 禁止用原始文件名落盘
     full_path = os.path.join(_storage_dir(), stored_name)
     with open(full_path, "wb") as fp:
         fp.write(data)
@@ -54,23 +118,68 @@ def create_and_parse(course_id: int, user_id: int, file_storage) -> dict:
         filename=original_name[:255],
         file_path=stored_name,
         file_size=len(data),
+        file_format=file_format,
         status=Document.STATUS_UPLOADED,
     )
     db.session.add(doc)
     db.session.commit()
 
-    return _parse(doc)
+    return _dispatch_parse(doc, data)
 
 
-def _parse(doc: Document) -> dict:
+def _clean_filename(raw: str) -> str:
+    """清洗上传文件名：去掉路径成分（部分客户端会传完整临时路径）。"""
+    name = (raw or "").strip().replace("\\", "/")
+    if "/" in name:
+        name = name.rsplit("/", 1)[-1]
+    return name.strip() or "未命名文件"
+
+
+def create_from_text(course_id: int, user_id: int, content: str) -> dict:
+    """纯文本入口：页面粘贴的正文直接建档并抽取知识点。
+
+    与上传文件走同一套解析/抽取链路，但不落盘任何文件——
+    file_path 留空（Document.file_path 允许为空，删除时跳过文件清理）。
+    """
+    course = get_owned_course(course_id, user_id)
+
+    text = (content or "").strip()
+    if not text:
+        raise BizError(ErrorCode.VALIDATION, "请输入要解析的文本内容", 422)
+    if len(text) > MAX_TEXT_CHARS:
+        raise BizError(
+            ErrorCode.VALIDATION,
+            f"文本过长，请控制在 {MAX_TEXT_CHARS // 1000} 千字符以内",
+            422,
+        )
+
+    doc = Document(
+        course_id=course.id,
+        filename=(text[:24] + "…") if len(text) > 24 else text,
+        file_path="",                     # 无磁盘文件
+        file_size=len(text.encode("utf-8")),
+        file_format="text",
+        status=Document.STATUS_UPLOADED,
+    )
+    db.session.add(doc)
+    db.session.commit()
+
+    return _dispatch_parse(doc, text.encode("utf-8"))
+
+
+def _parse(doc: Document, raw_data: bytes = None) -> dict:
     """同步解析：失败时记录错误，不向前端抛 500。"""
     doc.status = Document.STATUS_PARSING
     db.session.commit()
 
     full_path = os.path.join(current_app.config["UPLOAD_FOLDER"], doc.file_path)
     try:
-        pages, page_count = pdf_service.extract_pages(full_path)
-        items = ai_service.extract_knowledge(pages)
+        pages, page_count = document_parser.parse_document(
+            full_path, doc.file_format, raw_data=raw_data
+        )
+        # 来源单位：PDF 有真实页码；docx/md 按章节；图片一「图」；粘贴文本一「段」
+        unit = _unit_of(doc.file_format)
+        items = ai_service.extract_knowledge(pages, unit)
         if not items:
             raise BizError(ErrorCode.AI_FAILED, "未能从文档中抽取知识点", 422)
 
@@ -124,6 +233,18 @@ def get_owned_document(document_id: int, user_id: int) -> Document:
     return doc
 
 
+def parse_status(document_id: int, user_id: int) -> dict:
+    """解析状态查询：供异步上传后前端轮询，字段与上传响应保持一致。"""
+    doc = get_owned_document(document_id, user_id)
+    return {
+        "document_id": doc.id,
+        "status": doc.status,
+        "error_message": doc.error_message,
+        "knowledge_count": doc.knowledge_points.count() if doc.status == Document.STATUS_PARSED else 0,
+        "page_count": doc.page_count,
+    }
+
+
 def document_detail(document_id: int, user_id: int) -> dict:
     """文档详情：摘要 + 知识点（含收藏状态）。"""
     doc = get_owned_document(document_id, user_id)
@@ -144,27 +265,52 @@ def delete_document(document_id: int, user_id: int) -> dict:
     purge_document_related(doc)
     doc.deleted_at = utcnow()
     db.session.commit()
+    remove_document_file(doc)
     return {"id": doc.id, "deleted": True}
 
 
 def purge_document_related(doc: Document) -> None:
-    """清理知识点的题目、答题记录、复习任务、收藏，并删除磁盘文件。"""
+    """清理知识点的题目、答题记录、复习任务与收藏。"""
     kp_ids = [kp.id for kp in doc.knowledge_points]
+    db.session.execute(
+        db.delete(DocumentNote).where(DocumentNote.document_id == doc.id)
+    )
     if kp_ids:
         question_ids = list(db.session.execute(
             db.select(Question.id).where(Question.knowledge_point_id.in_(kp_ids))
         ).scalars().all())
         if question_ids:
+            exam_ids = list(db.session.execute(
+                db.select(MockExamItem.exam_id)
+                .where(MockExamItem.question_id.in_(question_ids))
+                .distinct()
+            ).scalars().all())
+            if exam_ids:
+                db.session.execute(
+                    db.delete(MockExamItem).where(MockExamItem.exam_id.in_(exam_ids))
+                )
+                db.session.execute(db.delete(MockExam).where(MockExam.id.in_(exam_ids)))
             db.session.execute(
                 db.delete(AnswerRecord).where(AnswerRecord.question_id.in_(question_ids))
             )
             db.session.execute(db.delete(Question).where(Question.id.in_(question_ids)))
         db.session.execute(db.delete(ReviewTask).where(ReviewTask.knowledge_point_id.in_(kp_ids)))
         db.session.execute(db.delete(Favorite).where(Favorite.knowledge_point_id.in_(kp_ids)))
+        db.session.execute(db.delete(Flashcard).where(Flashcard.knowledge_point_id.in_(kp_ids)))
+        tutor_ids = db.select(TutorSession.id).where(
+            TutorSession.knowledge_point_id.in_(kp_ids)
+        )
+        db.session.execute(db.delete(TutorMessage).where(TutorMessage.session_id.in_(tutor_ids)))
+        db.session.execute(db.delete(TutorSession).where(TutorSession.id.in_(tutor_ids)))
         db.session.execute(db.delete(KnowledgePoint).where(KnowledgePoint.id.in_(kp_ids)))
 
-    full_path = os.path.join(current_app.config["UPLOAD_FOLDER"], doc.file_path or "")
-    if doc.file_path and os.path.exists(full_path):
+
+def remove_document_file(doc: Document) -> None:
+    """数据库提交成功后清理文档文件，避免提交失败造成记录指向丢失文件。"""
+    if not doc.file_path:
+        return
+    full_path = os.path.join(current_app.config["UPLOAD_FOLDER"], doc.file_path)
+    if os.path.exists(full_path):
         try:
             os.remove(full_path)
         except OSError:

@@ -36,13 +36,18 @@ def test_upload_text_pdf_end_to_end(client, auth):
 
 
 def test_upload_scanned_pdf_marks_failed(client, auth):
-    """扫描件：状态落为 failed 并给出可读原因，不抛 500。"""
+    """空白/无法识别的扫描件：状态落为 failed 并给出可读原因，不抛 500。
+
+    需求变更后扫描件会先尝试 OCR（见 test_multiformat.py），只有 OCR 也识别不出
+    内容时才判失败；此处用完全空白的 PDF 覆盖该兜底路径。
+    """
     course_id = _course(client, auth)
     body = upload_pdf(client, auth, course_id, make_blank_pdf(1)).get_json()
 
     assert body["code"] == 0, "解析失败通过 status 返回，不应是接口异常"
     assert body["data"]["status"] == "failed"
-    assert "扫描" in (body["data"]["error_message"] or "")
+    # 失败必须带可读原因（具体文案随解析策略演进，不在此处硬断言）
+    assert body["data"]["error_message"]
 
     detail = client.get(f"/api/v1/documents/{body['data']['document_id']}",
                         headers=auth).get_json()["data"]
@@ -55,7 +60,7 @@ def test_upload_rejects_non_pdf(client, auth):
     course_id = _course(client, auth)
     resp = client.post(
         "/api/v1/documents/upload",
-        data={"course_id": str(course_id), "file": (io.BytesIO(b"not a pdf"), "note.txt")},
+        data={"course_id": str(course_id), "file": (io.BytesIO(b"not a pdf"), "note.pptx")},
         headers=auth,
         content_type="multipart/form-data",
     )

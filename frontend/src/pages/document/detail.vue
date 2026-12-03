@@ -1,16 +1,21 @@
 <!-- 文档详情（spec 3 文档详情页）：摘要、知识点列表、页码范围与收藏；支持生成题目、提问、看错题。 -->
 <script setup lang="ts">
 import { ref, computed } from 'vue'
-import { onLoad, onPullDownRefresh } from '@dcloudio/uni-app'
+import { onLoad, onShow, onPullDownRefresh, onUnload } from '@dcloudio/uni-app'
 import { documentApi, knowledgeApi } from '../../api'
-import { DOC_STATUS_TEXT, fileSize, pageRange, fromNow } from '../../utils/format'
+import { DOC_STATUS_TEXT, fileSize, pageRange, fromNow, unitOfFormat } from '../../utils/format'
 import FadeIn from '../../components/animate/FadeIn.vue'
+import FoldPanel from '../../components/animate/FoldPanel.vue'
+import LoadingRing from '../../components/animate/LoadingRing.vue'
+import Typewriter from '../../components/animate/Typewriter.vue'
 import type { AskResult, DocumentDetail, KnowledgePoint } from '../../types/api'
 
 const documentId = ref<number>(0)
 const doc = ref<DocumentDetail | null>(null)
 const loading = ref(true)
 const busyId = ref(0)
+/** 每次 onShow 递增，驱动入场动画重播（含从练习/错题页返回时） */
+const pageTick = ref(0)
 
 // 提问弹层
 const asking = ref(false)
@@ -21,6 +26,19 @@ const askResult = ref<AskResult | null>(null)
 
 const knowledgePoints = computed(() => doc.value?.knowledge_points || [])
 const failed = computed(() => doc.value?.status === 'failed')
+/** 来源单位：PDF 用「页」，Word/Markdown 用「节」，图片用「图」，粘贴文本用「段」。 */
+const unitLabel = computed(() => unitOfFormat(doc.value?.file_format))
+/** 非 PDF 时 section_title 已带单位，不再重复拼接页码。 */
+const unitIsSection = computed(() => unitLabel.value !== '页')
+/** 文档图标与格式标签：随实际格式变化，不写死 PDF。 */
+const FORMAT_META: Record<string, { label: string; icon: string; color: string }> = {
+  pdf: { label: 'PDF', icon: 'file-pdf', color: '#dc2626' },
+  docx: { label: 'Word', icon: 'file-word', color: '#2563eb' },
+  md: { label: 'Markdown', icon: 'file', color: '#0f766e' },
+  image: { label: '图片', icon: 'image', color: '#7c3aed' },
+  text: { label: '文本', icon: 'file-paste', color: '#0891b2' }
+}
+const formatMeta = computed(() => FORMAT_META[doc.value?.file_format || 'pdf'] || FORMAT_META.pdf)
 
 function statusClass(status) {
   if (status === 'parsed') return 'badge-success'
@@ -28,6 +46,10 @@ function statusClass(status) {
   if (status === 'parsing') return 'badge-warning'
   return 'badge-neutral'
 }
+
+/** 页面卸载后停止解析状态轮询。 */
+let parsePollActive = true
+onUnload(() => { parsePollActive = false })
 
 async function load(): Promise<void> {
   if (!documentId.value) return
@@ -40,13 +62,42 @@ async function load(): Promise<void> {
   }
 }
 
+/**
+ * 文档详情页进入时若仍在解析，轮询至终态后刷新知识点列表。
+ * 与课程页上传后的轮询互不依赖：用户可能中途跳转到详情页。
+ */
+async function waitForParse(): Promise<void> {
+  for (let i = 0; i < 120 && parsePollActive; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 1500))
+    if (!parsePollActive) return
+    try {
+      const status = await documentApi.parseStatus(documentId.value)
+      if (status.status === 'parsed' || status.status === 'failed') {
+        await load()
+        return
+      }
+    } catch (e) {
+      /* 网络抖动忽略，继续轮询 */
+    }
+  }
+}
+
 onLoad((options: Record<string, string>) => {
   documentId.value = Number(options.id)
   if (!documentId.value) {
     uni.showToast({ title: '缺少文档参数', icon: 'none' })
     return
   }
-  load()
+  load().then(() => {
+    // 上传后立即进入详情页时，文档可能仍在后台解析
+    if (doc.value && (doc.value.status === 'parsing' || doc.value.status === 'uploaded')) {
+      void waitForParse()
+    }
+  })
+})
+
+onShow(() => {
+  pageTick.value++
 })
 
 onPullDownRefresh(async () => {
@@ -72,6 +123,10 @@ async function toggleFavorite(item: KnowledgePoint): Promise<void> {
 function goPractice(item: KnowledgePoint): void {
   const title = encodeURIComponent(item.title)
   uni.navigateTo({ url: `/pages/practice/index?knowledgeId=${item.id}&title=${title}` })
+}
+
+function goNotes(): void {
+  uni.navigateTo({ url: `/pages/study-tools/notes?documentId=${documentId.value}` })
 }
 
 function openAsk(item: KnowledgePoint): void {
@@ -116,40 +171,52 @@ function goMistakes() {
 <template>
   <view class="page stack">
     <view v-if="loading" class="card skeleton">
+      <view class="loading-head">
+        <LoadingRing :size="34" :thickness="4" />
+        <Typewriter text="正在解析文档，请稍候…" :speed="55" />
+      </view>
       <view class="skeleton-line w70" />
       <view class="skeleton-line w90" />
       <view class="skeleton-line w50" />
     </view>
 
     <template v-else-if="doc">
-      <FadeIn>
+      <FadeIn :trigger="pageTick" :delay="150">
         <view class="card head">
           <view class="row between">
             <view class="row flex-1 head-title-row">
-              <wd-icon name="file-pdf" size="36rpx" color="#0f766e" />
+              <wd-icon :name="formatMeta.icon" size="36rpx" :color="formatMeta.color" />
               <text class="head-name">{{ doc.filename }}</text>
             </view>
             <view class="badge" :class="statusClass(doc.status)">{{ DOC_STATUS_TEXT[doc.status] || doc.status }}</view>
           </view>
           <view class="head-meta">
-            <text>{{ doc.page_count || 0 }} 页</text>
+            <text class="fmt-pill" :style="{ color: formatMeta.color }">{{ formatMeta.label }}</text>
+            <text class="dot">·</text>
+            <text>{{ doc.page_count || 0 }} {{ unitLabel }}</text>
             <text class="dot">·</text>
             <text>{{ fileSize(doc.file_size) }}</text>
             <text class="dot">·</text>
             <text>{{ fromNow(doc.created_at) }}</text>
           </view>
+          <view v-if="doc.status === 'parsed'" class="notes-link" @tap="goNotes">
+            <wd-icon name="edit" size="28rpx" color="#0f766e" />
+            <text>查看文档笔记与摘录</text>
+            <text class="notes-arrow">›</text>
+          </view>
 
           <view v-if="failed" class="fail-box">
             <view class="fail-title">解析失败</view>
-            <view class="fail-msg">{{ doc.error_message || '未能从 PDF 中提取文字，可能是扫描版或加密文件' }}</view>
-            <view class="fail-tip">建议：换一份可复制文字的 PDF，或先 OCR 转成文字版再上传</view>
+            <view class="fail-msg">{{ doc.error_message || '未能从文档中提取文字，可能是扫描件识别失败或文件已加密' }}</view>
+            <view class="fail-tip">建议：确认文件清晰可读；加密文件需先解除加密后上传</view>
           </view>
         </view>
       </FadeIn>
 
       <view v-if="doc.summary" class="card summary-card">
-        <view class="card-label">文档摘要</view>
-        <view class="summary-text">{{ doc.summary }}</view>
+        <FoldPanel title="文档摘要" :max-height="900" open>
+          <view class="summary-text">{{ doc.summary }}</view>
+        </FoldPanel>
       </view>
 
       <view class="section-head">
@@ -163,13 +230,20 @@ function goMistakes() {
       </view>
 
       <view v-else class="stack">
-        <view v-for="item in knowledgePoints" :key="item.id" class="card kp-card">
+        <FadeIn
+          v-for="(item, idx) in knowledgePoints"
+          :key="item.id"
+          :trigger="pageTick"
+          direction="left"
+          :delay="Math.min(idx, 6) * 70"
+        >
+        <view class="card kp-card">
           <view class="row between kp-head">
             <view class="flex-1">
               <view class="kp-title">{{ item.title }}</view>
               <view class="kp-page">
-                {{ pageRange(item.page_start, item.page_end) }}
-                <text v-if="item.section_title" class="kp-section">· {{ item.section_title }}</text>
+                {{ pageRange(item.page_start, item.page_end, unitLabel) }}
+                <text v-if="item.section_title && !unitIsSection" class="kp-section">· {{ item.section_title }}</text>
               </view>
             </view>
             <view class="fav" @tap="toggleFavorite(item)">
@@ -191,6 +265,7 @@ function goMistakes() {
             </view>
           </view>
         </view>
+        </FadeIn>
       </view>
     </template>
 
@@ -218,9 +293,9 @@ function goMistakes() {
           <view class="answer-title">回答</view>
           <view class="answer-text">{{ askResult.answer }}</view>
           <view v-if="askResult.sources && askResult.sources.length" class="answer-sources">
-            <text class="source-label">参考页码：</text>
+            <text class="source-label">参考{{ unitLabel === '节' ? '章节' : '页码' }}：</text>
             <text v-for="(s, i) in askResult.sources" :key="i" class="source-item">
-              {{ pageRange(s.page_start, s.page_end) }}
+              {{ pageRange(s.page_start, s.page_end, unitLabel) }}
             </text>
           </view>
         </scroll-view>
@@ -231,7 +306,7 @@ function goMistakes() {
   </view>
 </template>
 
-<style scoped>
+<style scoped lang="scss">
 .head {
   padding: 28rpx;
 }
@@ -253,6 +328,26 @@ function goMistakes() {
   display: flex;
   align-items: center;
   gap: 8rpx;
+}
+.notes-link {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+  margin-top: 20rpx;
+  padding: 16rpx 18rpx;
+  border-radius: $radius-md;
+  background: $primary-light;
+  color: $primary;
+  font-size: 23rpx;
+  font-weight: 600;
+}
+.notes-arrow { margin-left: auto; font-size: 34rpx; line-height: 1; }
+/* 格式标签：PDF / Word / Markdown，颜色随格式 */
+.fmt-pill {
+  padding: 2rpx 12rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid currentColor;
+  font-weight: 600;
 }
 .dot {
   color: #cbd5e1;
@@ -353,6 +448,13 @@ function goMistakes() {
 .kp-btn-primary {
   background: #e6f7f3;
   color: #0f766e;
+}
+
+.loading-head {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  margin-bottom: 22rpx;
 }
 
 .skeleton-line {

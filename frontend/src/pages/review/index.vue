@@ -2,21 +2,32 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
 import { onShow, onPullDownRefresh } from '@dcloudio/uni-app'
-import { reviewApi } from '../../api'
-import { dueText, pageRange } from '../../utils/format'
+import { reviewApi, socialApi } from '../../api'
+import { dueText, pageRange, unitOfFormat } from '../../utils/format'
 import type { ReviewResult, ReviewTask } from '../../types/api'
 import FadeIn from '../../components/animate/FadeIn.vue'
+import CountUp from '../../components/animate/CountUp.vue'
+import PointsBadge from '../../components/animate/PointsBadge.vue'
 
 const today = ref<ReviewTask[]>([])
 const overdue = ref<ReviewTask[]>([])
 const upcoming = ref<ReviewTask[]>([])
 const loading = ref(true)
 const busyId = ref(0)
+/** 每次 onShow 递增，驱动入场动画重播（tabBar 页常驻内存，不重新挂载） */
+const pageTick = ref(0)
+const pointsTotal = ref(0)
+const pointsDelta = ref(0)
+const pointsTick = ref(0)
 
 const total = computed(() => today.value.length + overdue.value.length)
 const firstTask = computed(() => overdue.value[0] || today.value[0] || null)
 /** 今天没有到期任务时，用最近一项的到期日做解释文案。 */
 const nextDueText = computed(() => (upcoming.value.length ? dueText(upcoming.value[0].due_at) : ''))
+/** 来源单位：PDF 用「页」，Word/Markdown 用「节」，图片用「图」，粘贴文本用「段」。 */
+function unitOf(task: ReviewTask): string {
+  return unitOfFormat(task.file_format)
+}
 const upcomingViews = computed(() =>
   upcoming.value.map((task) => ({
     id: task.id,
@@ -24,12 +35,13 @@ const upcomingViews = computed(() =>
     summary: task.summary,
     reviewCount: task.review_count,
     dueLabel: dueText(task.due_at),
-    pageLabel: pageRange(task.page_start, task.page_end),
+    pageLabel: pageRange(task.page_start, task.page_end, unitOf(task)),
     knowledgePointId: task.knowledge_point_id
   }))
 )
 
 async function load(): Promise<void> {
+  /* 复习列表是主体：先独立加载，避免被附加接口拖垮 */
   try {
     const data = await reviewApi.today()
     today.value = data.today || []
@@ -40,9 +52,19 @@ async function load(): Promise<void> {
   } finally {
     loading.value = false
   }
+  /* 积分仅作展示：老环境缺 /points 时静默降级，不打扰复习流程 */
+  try {
+    const p = await socialApi.points(true)
+    pointsTotal.value = p.points
+  } catch (e) {
+    pointsTotal.value = 0
+  }
 }
 
-onShow(load)
+onShow(() => {
+  pageTick.value++
+  load()
+})
 onPullDownRefresh(async () => {
   await load()
   uni.stopPullDownRefresh()
@@ -59,9 +81,12 @@ async function complete(task: ReviewTask, result: ReviewResult): Promise<void> {
     const data = await reviewApi.complete(task.id, result)
     today.value = today.value.filter((row) => row.id !== task.id)
     overdue.value = overdue.value.filter((row) => row.id !== task.id)
+    pointsTotal.value = data.points_total
+    pointsDelta.value = data.points_earned
+    pointsTick.value++
     const tip = result === 'know'
-      ? `已掌握，${data.interval_days} 天后再复习`
-      : '已标记，明天再复习'
+      ? `已掌握 +${data.points_earned} 积分，${data.interval_days} 天后再复习`
+      : `已标记 +${data.points_earned} 积分，明天再复习`
     uni.showToast({ title: tip, icon: 'none' })
   } catch (e) {
     /* 已提示 */
@@ -93,10 +118,13 @@ function goHome() {
     <view class="hero">
       <view class="hero-main">
         <view class="hero-label">今日待复习</view>
-        <view class="hero-num">{{ total }}<text class="hero-unit">项</text></view>
+        <view class="hero-num"><CountUp :to="total" :duration="1.8" :trigger="pageTick" /><text class="hero-unit">项</text></view>
         <view class="hero-sub">
           <text v-if="overdue.length" class="hero-warn">逾期 {{ overdue.length }} 项 · </text>
           <text>按 1/2/4/7/15/30 天间隔排期</text>
+        </view>
+        <view class="hero-points">
+          <PointsBadge :value="pointsTotal" :delta="pointsDelta" :trigger="pointsTick" variant="dark" />
         </view>
       </view>
       <view class="hero-cta" @tap="startReview">开始复习</view>
@@ -126,7 +154,7 @@ function goHome() {
         <text class="section-title">逾期任务</text>
         <text class="badge badge-danger">{{ overdue.length }} 项</text>
       </view>
-      <FadeIn>
+      <FadeIn :trigger="pageTick" :delay="220">
         <view class="stack">
           <view v-for="task in overdue" :key="task.id" class="card task task-overdue">
             <view class="task-head">
@@ -135,7 +163,7 @@ function goHome() {
             </view>
             <view v-if="task.summary" class="task-summary">{{ task.summary }}</view>
             <view class="task-meta">
-              <text>{{ pageRange(task.page_start, task.page_end) }}</text>
+              <text>{{ pageRange(task.page_start, task.page_end, unitOf(task)) }}</text>
               <text class="dot">·</text>
               <text>已复习 {{ task.review_count }} 次</text>
             </view>
@@ -163,7 +191,7 @@ function goHome() {
           </view>
           <view v-if="task.summary" class="task-summary">{{ task.summary }}</view>
           <view class="task-meta">
-            <text>{{ pageRange(task.page_start, task.page_end) }}</text>
+            <text>{{ pageRange(task.page_start, task.page_end, unitOf(task)) }}</text>
             <text class="dot">·</text>
             <text>已复习 {{ task.review_count }} 次</text>
           </view>
@@ -194,12 +222,12 @@ function goHome() {
   </view>
 </template>
 
-<style scoped>
+<style scoped lang="scss">
 .hero {
   display: flex;
   align-items: center;
   gap: 20rpx;
-  background: linear-gradient(135deg, #0f766e 0%, #115e59 100%);
+  background: linear-gradient(135deg, $primary 0%, $primary-strong 100%);
   border-radius: 24rpx;
   padding: 32rpx;
   color: #fff;
@@ -232,6 +260,7 @@ function goHome() {
   color: rgba(255, 255, 255, 0.72);
   line-height: 1.5;
 }
+.hero-points { margin-top: 16rpx; }
 .hero-warn {
   color: #fde68a;
   font-weight: 600;
@@ -242,8 +271,8 @@ function goHome() {
   height: 76rpx;
   line-height: 76rpx;
   border-radius: 999rpx;
-  background: #fff;
-  color: #0f766e;
+  background: $bg-card;
+  color: $primary;
   font-size: 26rpx;
   font-weight: 700;
 }
@@ -252,8 +281,8 @@ function goHome() {
   padding: 24rpx 28rpx;
 }
 .task-overdue {
-  border-color: #fecaca;
-  background: #fffafa;
+  border-color: $danger-light;
+  background: #fffbfb;
 }
 .task-head {
   display: flex;
@@ -264,7 +293,7 @@ function goHome() {
   flex: 1;
   font-size: 29rpx;
   font-weight: 600;
-  color: #134e4a;
+  color: $text-main;
   line-height: 1.5;
 }
 .task-due {
@@ -275,12 +304,12 @@ function goHome() {
   padding-top: 4rpx;
 }
 .task-due-normal {
-  color: #0f766e;
+  color: $primary;
 }
 .task-summary {
   margin-top: 10rpx;
   font-size: 24rpx;
-  color: #64748b;
+  color: $text-muted;
   line-height: 1.65;
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -290,7 +319,7 @@ function goHome() {
 .task-meta {
   margin-top: 12rpx;
   font-size: 21rpx;
-  color: #94a3b8;
+  color: $text-muted;
   display: flex;
   align-items: center;
   gap: 8rpx;
@@ -311,14 +340,14 @@ function goHome() {
   height: 64rpx;
   line-height: 64rpx;
   border-radius: 999rpx;
-  background: #f2f7f6;
-  color: #475569;
+  background: $bg-muted;
+  color: $text-secondary;
   font-size: 23rpx;
   font-weight: 600;
 }
 .act-primary {
   background: #e6f7f3;
-  color: #0f766e;
+  color: $primary;
 }
 .act-ok {
   background: #0f766e;
@@ -343,12 +372,12 @@ function goHome() {
 .zero-title {
   font-size: 29rpx;
   font-weight: 700;
-  color: #0f766e;
+  color: $primary;
 }
 .zero-sub {
   margin-top: 10rpx;
   font-size: 24rpx;
-  color: #475569;
+  color: $text-secondary;
   line-height: 1.65;
 }
 
@@ -373,12 +402,12 @@ function goHome() {
 .up-title {
   font-size: 27rpx;
   font-weight: 600;
-  color: #134e4a;
+  color: $text-main;
 }
 .up-meta {
   margin-top: 6rpx;
   font-size: 21rpx;
-  color: #94a3b8;
+  color: $text-muted;
 }
 .up-go {
   flex-shrink: 0;
@@ -386,8 +415,8 @@ function goHome() {
   height: 56rpx;
   line-height: 56rpx;
   border-radius: 999rpx;
-  background: #f2f7f6;
-  color: #0f766e;
+  background: $bg-muted;
+  color: $primary;
   font-size: 22rpx;
   font-weight: 600;
 }
@@ -398,8 +427,27 @@ function goHome() {
   align-items: center;
   gap: 20rpx;
   padding: 88rpx 24rpx;
-  color: #94a3b8;
+  color: $text-muted;
   font-size: 26rpx;
   text-align: center;
+}
+
+/* 复习操作按钮：加按压反馈（原先点下去毫无回应，触感偏「假」） */
+.act,
+.hero-cta {
+  transition: transform $dur-instant $ease-out, opacity $dur-instant ease,
+    background-color $dur-fast $ease-out;
+}
+.act:active,
+.hero-cta:active {
+  transform: scale(0.95);
+  opacity: 0.85;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .act,
+  .hero-cta { transition-duration: 1ms; }
+  .act:active,
+  .hero-cta:active { transform: none; }
 }
 </style>

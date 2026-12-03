@@ -30,6 +30,17 @@ class Config:
     JWT_ALGORITHM = "HS256"
     JWT_EXPIRE_DAYS = int(os.getenv("JWT_EXPIRE_DAYS", "7"))
 
+    # 跨域（CORS）：仅用于 H5 联调；小程序不受同源策略约束。
+    # 逗号分隔的来源白名单，在 __init__.py 中解析；填 * 表示允许任意来源（显式 opt-in）。
+    CORS_ORIGINS = os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
+
+    # 测试登录开关：答辩演示/开发环境默认 1；生产必须设为 0
+    TEST_LOGIN_ENABLED = os.getenv("TEST_LOGIN_ENABLED", "1") == "1"
+
+    # 文档解析是否后台异步执行：默认开启，上传请求不再等待解析完成。
+    # 关闭时退回同步解析（用于单测与资源受限环境）。
+    PARSE_ASYNC = os.getenv("PARSE_ASYNC", "1") == "1"
+
     # 数据库
     SQLALCHEMY_DATABASE_URI = os.getenv("DATABASE_URL") or _default_database_uri()
     SQLALCHEMY_TRACK_MODIFICATIONS = False
@@ -40,15 +51,41 @@ class Config:
     MAX_CONTENT_LENGTH = int(os.getenv("MAX_PDF_MB", "20")) * 1024 * 1024
     ALLOWED_EXTENSIONS = {"pdf"}
 
-    # 模型接口：mock 用于答辩演示与测试，openai 走 OpenAI 兼容 REST
+    # 模型接口：mock 用于答辩演示与测试，openai 走 OpenAI 兼容 REST，
+    # workbuddy 走 WorkBuddy 云服务 LLM（免密钥，用户无需自备 API Key）
     AI_MODE = os.getenv("AI_MODE", "mock")
     AI_BASE_URL = os.getenv("AI_BASE_URL", "https://api.openai.com/v1")
     AI_API_KEY = os.getenv("AI_API_KEY", "")
     AI_MODEL = os.getenv("AI_MODEL", "gpt-4o-mini")
     AI_TIMEOUT = int(os.getenv("AI_TIMEOUT", "60"))
+    # 真实模型失败时是否自动回退到本地 Mock（答辩演示稳定性优先，默认开启）。
+    # 关闭后仍按原有行为直接抛 AI_FAILED，便于压测时暴露真实故障。
+    AI_FALLBACK_TO_MOCK = os.getenv("AI_FALLBACK_TO_MOCK", "1") == "1"
+    # 填空精确失配时是否调用模型判定语义等价（默认关闭以控制延迟；开启需真实模型）
+    FILL_SEMANTIC_JUDGE = os.getenv("FILL_SEMANTIC_JUDGE", "0") == "1"
+
+    # WorkBuddy 云服务（免密钥大模型）。publicConfig 由 workbuddy_cloud_service 工具返回，
+    # 只需写入环境变量；发布密钥只标识应用，本身不含权限，可放在服务端配置中。
+    WB_ENDPOINT = os.getenv("WB_ENDPOINT", "https://mp-api.app.workbuddy.host")
+    WB_PUBLISHABLE_KEY = os.getenv("WB_PUBLISHABLE_KEY", "")
+    WB_MODEL = os.getenv("WB_MODEL", "glm-5.3-flash")
+    # 扫描件 OCR 用的视觉模型；留空则复用 WB_MODEL（需支持图片输入）
+    WB_VISION_MODEL = os.getenv("WB_VISION_MODEL", "")
 
     # 单页文本切分粒度（字符数），用于 mock 知识点抽取
     CHUNK_SIZE = int(os.getenv("CHUNK_SIZE", "600"))
+
+    # 微信小程序（订阅消息 / code2session）。三项都填齐才会真正下发通知，
+    # 缺任意一项时相关接口返回 configured=false，前端降级为「仅记录本地偏好」。
+    # 同时兼容旧的 WECHAT_APPID / WECHAT_SECRET 命名。
+    WX_APPID = os.getenv("WX_APPID") or os.getenv("WECHAT_APPID", "")
+    WX_APP_SECRET = os.getenv("WX_APP_SECRET") or os.getenv("WECHAT_SECRET", "")
+    # 订阅消息模板 ID：在小程序后台「功能 → 订阅消息」中选用「学习提醒」类模板后获得
+    WX_REVIEW_TMPL_ID = os.getenv("WX_REVIEW_TMPL_ID", "")
+    # 点击提醒后跳转的小程序页面
+    WX_REMINDER_PAGE = os.getenv("WX_REMINDER_PAGE", "pages/review/index")
+    # 订阅消息 miniprogram_state：developer 开发版 / trial 体验版 / formal 正式版
+    WX_MINIPROGRAM_STATE = os.getenv("WX_MINIPROGRAM_STATE", "developer")
 
 
 class TestConfig(Config):
@@ -57,3 +94,4 @@ class TestConfig(Config):
     TESTING = True
     SQLALCHEMY_DATABASE_URI = "sqlite://"
     AI_MODE = "mock"
+    PARSE_ASYNC = False   # 测试保持同步解析，让上传断言可立即读取知识点

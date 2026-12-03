@@ -34,7 +34,17 @@ def mistakes():
     user = current_user()
     course_id = _to_int_or_none(request.args.get("course_id"))
     kp_id = _to_int_or_none(request.args.get("knowledge_point_id"))
-    return ok(review_service.list_mistakes(user.id, course_id, kp_id))
+    page = _to_int_or_none(request.args.get("page")) or 1
+    page_size = _to_int_or_none(request.args.get("page_size")) or 0
+    return ok(review_service.list_mistakes(user.id, course_id, kp_id, page, page_size))
+
+
+@bp.post("/mistakes/<int:question_id>/explain")
+@login_required
+def explain_mistake(question_id: int):
+    """POST /mistakes/{question_id}/explain  错因归类与针对性讲解"""
+    user = current_user()
+    return ok(review_service.explain_mistake(question_id, user.id))
 
 
 @bp.delete("/mistakes/<int:record_id>")

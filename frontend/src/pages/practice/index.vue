@@ -5,6 +5,9 @@ import { onLoad } from '@dcloudio/uni-app'
 import { questionApi } from '../../api'
 import { difficultyText, typeText } from '../../utils/format'
 import type { AnswerResult, Difficulty, Question, QuestionType } from '../../types/api'
+import CountUp from '../../components/animate/CountUp.vue'
+import FadeIn from '../../components/animate/FadeIn.vue'
+import TapRipple from '../../components/animate/TapRipple.vue'
 
 const knowledgeId = ref(null)
 const kpTitle = ref('')
@@ -293,7 +296,8 @@ function goBack() {
         />
 
         <!-- 判分反馈 -->
-        <view v-if="feedback" class="feedback" :class="feedback.is_correct ? 'fb-ok' : 'fb-bad'">
+        <FadeIn v-if="feedback">
+        <view class="feedback" :class="feedback.is_correct ? 'fb-ok' : 'fb-bad'">
           <view class="fb-head">
             <wd-icon :name="feedback.is_correct ? 'check-circle-filled' : 'error-circle'" size="32rpx"
                      :color="feedback.is_correct ? '#059669' : '#dc2626'" />
@@ -304,13 +308,19 @@ function goBack() {
             <text class="fb-k">解析：</text>{{ feedback.explanation }}
           </view>
         </view>
+        </FadeIn>
 
-        <button v-if="!feedback" class="btn btn-primary btn-block mt24" :disabled="!canSubmit() || submitting" @tap="submit">
-          {{ submitting ? '提交中…' : '提交答案' }}
-        </button>
-        <button v-else class="btn btn-primary btn-block mt24" @tap="next">
-          {{ index + 1 >= questions.length ? '查看结果' : '下一题' }}
-        </button>
+        <TapRipple v-if="!feedback" class="btn-spark" variant="ring"
+                  :disabled="!canSubmit() || submitting">
+          <button class="btn btn-primary btn-block mt24" :disabled="!canSubmit() || submitting" @tap="submit">
+            {{ submitting ? '提交中…' : '提交答案' }}
+          </button>
+        </TapRipple>
+        <TapRipple v-else class="btn-spark">
+          <button class="btn btn-primary btn-block mt24" @tap="next">
+            {{ index + 1 >= questions.length ? '查看结果' : '下一题' }}
+          </button>
+        </TapRipple>
       </view>
     </template>
 
@@ -318,7 +328,13 @@ function goBack() {
     <template v-else-if="mode === 'summary'">
       <view class="card result-card">
         <view class="result-label">本次练习完成</view>
-        <view class="result-rate">{{ accuracy }}<text class="result-pct">%</text></view>
+        <view class="result-rate">
+          <CountUp :to="accuracy" :duration="1.8" />
+          <text class="result-pct">%</text>
+        </view>
+        <view class="result-track">
+          <view class="result-track-fill" :style="{ width: accuracy + '%' }" />
+        </view>
         <view class="result-desc">答对 {{ correctCount }} / {{ answeredCount }} 题</view>
       </view>
 
@@ -348,7 +364,7 @@ function goBack() {
   </view>
 </template>
 
-<style scoped>
+<style scoped lang="scss">
 .head {
   padding: 26rpx 28rpx;
   background: #f0fdfa;
@@ -356,7 +372,7 @@ function goBack() {
 }
 .head-label {
   font-size: 21rpx;
-  color: #0f766e;
+  color: $primary;
   font-weight: 700;
   letter-spacing: 1rpx;
 }
@@ -370,7 +386,7 @@ function goBack() {
 .group-title {
   font-size: 26rpx;
   font-weight: 600;
-  color: #475569;
+  color: $text-secondary;
   margin-bottom: 16rpx;
 }
 .group-title.mt {
@@ -384,7 +400,7 @@ function goBack() {
 .hint {
   margin-top: 18rpx;
   font-size: 21rpx;
-  color: #94a3b8;
+  color: $text-muted;
   text-align: center;
 }
 .mt16 { margin-top: 16rpx; }
@@ -401,18 +417,18 @@ function goBack() {
   flex: 1;
   height: 12rpx;
   border-radius: 999rpx;
-  background: #dcebe9;
+  background: $bg-muted;
   overflow: hidden;
 }
 .progress-fill {
   height: 100%;
   border-radius: 999rpx;
-  background: linear-gradient(90deg, #14b8a6, #0f766e);
-  transition: width 0.28s ease;
+  background: linear-gradient(90deg, #14b8a6, $primary);
+  transition: width $dur-base $ease-out;
 }
 .progress-text {
   font-size: 22rpx;
-  color: #64748b;
+  color: $text-muted;
   font-variant-numeric: tabular-nums;
 }
 
@@ -442,22 +458,23 @@ function goBack() {
   align-items: flex-start;
   gap: 16rpx;
   padding: 22rpx 20rpx;
-  border-radius: 16rpx;
-  border: 2rpx solid #e2eceb;
-  background: #fbfdfd;
-  transition: border-color 0.15s ease, background-color 0.15s ease;
+  border-radius: $radius-md;
+  border: 2rpx solid $border;
+  background: $bg-card;
+  transition: border-color $dur-fast $ease-out, background-color $dur-fast $ease-out,
+    transform $dur-instant $ease-out;
 }
 .opt.selected {
-  border-color: #0f766e;
-  background: #f0fdfa;
+  border-color: $primary;
+  background: $primary-lighter;
 }
 .opt.correct {
-  border-color: #059669;
-  background: #ecfdf5;
+  border-color: $success;
+  background: $success-light;
 }
 .opt.wrong {
-  border-color: #dc2626;
-  background: #fef2f2;
+  border-color: $danger;
+  background: $danger-light;
 }
 .opt-key {
   width: 48rpx;
@@ -468,12 +485,12 @@ function goBack() {
   justify-content: center;
   font-size: 24rpx;
   font-weight: 700;
-  color: #64748b;
-  background: #eef4f3;
+  color: $text-muted;
+  background: $bg-muted;
   flex-shrink: 0;
 }
 .opt-key-on {
-  background: #0f766e;
+  background: $primary;
   color: #fff;
 }
 .opt-text {
@@ -487,7 +504,7 @@ function goBack() {
   margin-top: 24rpx;
   height: 96rpx;
   padding: 0 24rpx;
-  border-radius: 16rpx;
+  border-radius: $radius-md;
   background: #f5faf9;
   border: 2rpx solid #d7e5e4;
   font-size: 28rpx;
@@ -495,14 +512,14 @@ function goBack() {
   box-sizing: border-box;
 }
 .field-ph {
-  color: #94a3b8;
+  color: $text-muted;
 }
 
 /* 反馈 */
 .feedback {
   margin-top: 24rpx;
   padding: 22rpx;
-  border-radius: 16rpx;
+  border-radius: $radius-md;
 }
 .fb-ok {
   background: #ecfdf5;
@@ -530,7 +547,7 @@ function goBack() {
 }
 .fb-k {
   font-weight: 600;
-  color: #475569;
+  color: $text-secondary;
 }
 
 /* 结果 */
@@ -540,13 +557,13 @@ function goBack() {
 }
 .result-label {
   font-size: 24rpx;
-  color: #64748b;
+  color: $text-muted;
 }
 .result-rate {
   margin-top: 12rpx;
   font-size: 96rpx;
   font-weight: 700;
-  color: #0f766e;
+  color: $primary;
   line-height: 1;
   letter-spacing: -2rpx;
 }
@@ -557,7 +574,7 @@ function goBack() {
 .result-desc {
   margin-top: 16rpx;
   font-size: 25rpx;
-  color: #64748b;
+  color: $text-muted;
 }
 
 .empty {
@@ -566,8 +583,39 @@ function goBack() {
   align-items: center;
   gap: 18rpx;
   padding: 72rpx 24rpx;
-  color: #94a3b8;
+  color: $text-muted;
   font-size: 26rpx;
   text-align: center;
+}
+
+/* 选项卡按压：轻微缩放，不改变布局尺寸 */
+.opt:active { transform: scale(0.99); }
+
+/* 提交/下一题按钮的火花层撑满宽度 */
+.btn-spark { display: flex; width: 100%; }
+
+/* 结果页正确率进度条：让 96rpx 的大数字有「量的参照」 */
+.result-track {
+  margin: 24rpx auto 0;
+  width: 72%;
+  height: 10rpx;
+  border-radius: 999rpx;
+  background: $bg-muted;
+  overflow: hidden;
+}
+.result-track-fill {
+  height: 100%;
+  border-radius: 999rpx;
+  background: linear-gradient(90deg, #14b8a6, $primary);
+  transition: width $dur-slow $ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .opt,
+  .progress-fill,
+  .result-track-fill {
+    transition-duration: 1ms;
+  }
+  .opt:active { transform: none; }
 }
 </style>

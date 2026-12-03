@@ -2,21 +2,48 @@
 
 - 单选：精确比对（支持传字母 A 或选项全文）
 - 多选：排序后比对集合
-- 填空：去空白 + 忽略大小写精确比对
+- 填空：归一化 + 别名表 + 可选 AI 语义等价判定
 - 判断：正确/错误归一化后比对
 """
 
 import re
+import unicodedata
 from typing import List
+
+from flask import current_app, has_app_context
 
 _TRUE_WORDS = {"正确", "对", "是", "true", "t", "1", "yes"}
 _FALSE_WORDS = {"错误", "错", "否", "false", "f", "0", "no"}
 _PUNCT_RE = re.compile(r"[\s，,。.；;：:、\"'“”‘’()（）\[\]【】!！?？-]")
 
 
+# 语义等价别名表：处理「微软/Microsoft」「北京/北京市」这类常见中英与后缀差异。
+# 键与值都需经过 _norm 归一化后使用，新增别名无需改动判分主流程。
+_ALIASES = {
+    "微软": "microsoft",
+    "北京市": "北京",
+    "中华人民共和国": "中国",
+    "人工智能": "ai",
+}
+
+# 单位别名：去掉空格后仍可能因书写方式不同而不等，如 5kg / 5千克
+_UNIT_ALIASES = (("千克", "kg"), ("公里", "km"), ("米每秒", "ms"))
+
+
+def _apply_alias(text: str) -> str:
+    """把已知别名与单位统一到同一写法，仅用于填空判分。"""
+    for src, dst in _ALIASES.items():
+        if text == _norm(src):
+            return _norm(dst)
+    for src, dst in _UNIT_ALIASES:
+        text = text.replace(_norm(src), _norm(dst))
+    return text
+
+
 def _norm(text) -> str:
-    """统一大小写与标点，用于宽松比对。"""
-    return _PUNCT_RE.sub("", str(text or "")).lower()
+    """全半角/大小写/标点归一化，用于宽松比对。"""
+    value = unicodedata.normalize("NFKC", str(text or ""))
+    return _PUNCT_RE.sub("", value).lower()
 
 
 def _norm_keep_space(text) -> str:
@@ -67,6 +94,36 @@ def _option_text(letter: str, options: List[str]) -> str:
     return options[idx] if idx < len(options) else ""
 
 
+def _fill_equal(correct: str, user_answer: str, question) -> bool:
+    """填空判分：精确归一化 → 别名 → 可选 AI 语义等价。"""
+    expected = _apply_alias(_norm(correct))
+    actual = _apply_alias(_norm(user_answer))
+    if expected and expected == actual:
+        return True
+    # 默认关闭 AI 语义判分：按需开启且仅在精确失配时调用，控制延迟与成本
+    if not (has_app_context() and current_app.config.get("FILL_SEMANTIC_JUDGE", False)):
+        return False
+    return _semantic_equal(correct, user_answer, question)
+
+
+def _semantic_equal(correct: str, user_answer: str, question) -> bool:
+    """调用模型判定语义等价；只接受严格 JSON true，失败按不准确处理。"""
+    from . import ai_service      # 延迟导入，避免服务层循环依赖
+
+    prompt = (
+        "判断学生的填空题答案与标准答案是否语义等价（同义、简称、单位换算均可）。"
+        "只输出 JSON：{\"equivalent\": true 或 false}。\n"
+        f"题目：{getattr(question, 'question_text', '')}\n"
+        f"标准答案：{correct}\n学生答案：{user_answer}"
+    )
+    try:
+        raw = ai_service._chat([{"role": "user", "content": prompt}])
+        data = ai_service._loads_json(raw)
+    except Exception:
+        return False
+    return isinstance(data, dict) and data.get("equivalent") is True
+
+
 def judge(question, user_answer: str) -> bool:
     """返回本次作答是否正确。"""
     qtype = question.question_type
@@ -79,7 +136,7 @@ def judge(question, user_answer: str) -> bool:
         return _judge_multiple(correct, user_answer, options)
     if qtype == "boolean":
         return _judge_boolean(correct, user_answer)
-    return _norm(correct) == _norm(user_answer)      # fill
+    return _fill_equal(correct, user_answer, question)   # fill
 
 
 def _judge_single(correct: str, user_answer: str, options: List[str]) -> bool:

@@ -4,13 +4,19 @@ import { ref, computed } from 'vue'
 import { onShow, onPullDownRefresh } from '@dcloudio/uni-app'
 import { reviewApi } from '../../api'
 import { fromNow, typeText } from '../../utils/format'
-import type { Mistake } from '../../types/api'
+import type { Mistake, MistakeExplanation } from '../../types/api'
+import FadeIn from '../../components/animate/FadeIn.vue'
 
 const list = ref<Mistake[]>([])
 const loading = ref(true)
 const typeFilter = ref('all')
 const kpFilter = ref(0)
 const kpFilterTitle = ref('')
+/** 每次 onShow 递增，驱动入场动画重播（tabBar 页常驻内存，不重新挂载） */
+const pageTick = ref(0)
+/** 当前展开讲解的错题（按 question_id 索引），避免重复请求。 */
+const explanation = ref<MistakeExplanation | null>(null)
+const explainingId = ref(0)
 
 const typeTabs = [
   { value: 'all', label: '全部' },
@@ -19,6 +25,12 @@ const typeTabs = [
   { value: 'boolean', label: '判断' },
   { value: 'fill', label: '填空' }
 ]
+
+/** 当前筛选在选项中的序号，驱动指示器平移 */
+const activeIndex = computed(() => {
+  const i = typeTabs.findIndex((t) => t.value === typeFilter.value)
+  return i < 0 ? 0 : i
+})
 
 const filtered = computed(() => {
   if (typeFilter.value === 'all') return list.value
@@ -37,6 +49,7 @@ async function load(): Promise<void> {
 }
 
 onShow(() => {
+  pageTick.value++
   // 从文档详情/练习页跳转过来时，缓存里带着筛选条件
   try {
     const filter = uni.getStorageSync('mistakes_filter')
@@ -67,6 +80,23 @@ function redo(item: Mistake): void {
   uni.navigateTo({ url: `/pages/practice/index?knowledgeId=${item.knowledge_point_id}&title=${title}` })
 }
 
+/** 展开针对性讲解：错因归类 + 一步式提示，数据带原文页码来源。 */
+async function explain(item: Mistake): Promise<void> {
+  if (explainingId.value === item.question_id) {
+    explanation.value = null
+    explainingId.value = 0
+    return
+  }
+  explainingId.value = item.question_id
+  explanation.value = null
+  try {
+    explanation.value = await reviewApi.explainMistake(item.question_id)
+  } catch (e) {
+    /* 请求层已提示 */
+    explainingId.value = 0
+  }
+}
+
 function remove(item: Mistake): void {
   uni.showModal({
     title: '移出错题本',
@@ -88,7 +118,15 @@ function remove(item: Mistake): void {
 
 <template>
   <view class="page stack">
+    <FadeIn :trigger="pageTick">
     <view class="tabs">
+      <view
+        class="tab-ind"
+        :style="{
+          width: `calc((100% - 12rpx) / ${typeTabs.length})`,
+          transform: `translateX(${activeIndex * 100}%)`
+        }"
+      />
       <view
         v-for="tab in typeTabs"
         :key="tab.value"
@@ -97,25 +135,32 @@ function remove(item: Mistake): void {
         @tap="typeFilter = tab.value"
       >{{ tab.label }}</view>
     </view>
+    </FadeIn>
 
+    <FadeIn v-if="kpFilter" :trigger="pageTick" :delay="110">
     <view v-if="kpFilter" class="filter-tip">
       <text class="ellipsis">仅显示「{{ kpFilterTitle }}」的错题</text>
       <text class="filter-clear" @tap="clearKpFilter">查看全部</text>
     </view>
+    </FadeIn>
 
-    <view v-if="loading && !list.length" class="card skeleton">
+    <FadeIn v-if="loading && !list.length" :trigger="pageTick" :delay="180">
+    <view class="card skeleton">
       <view class="skeleton-line w80" />
       <view class="skeleton-line w60" />
       <view class="skeleton-line w90" />
     </view>
+    </FadeIn>
 
-    <view v-else-if="!filtered.length" class="card empty">
+    <FadeIn v-else-if="!filtered.length" :trigger="pageTick" :delay="180">
+    <view class="card empty">
       <wd-icon name="check-circle" size="72rpx" color="#a7f3d0" />
       <text>{{ list.length ? '该题型下暂无错题' : '还没有错题，继续保持' }}</text>
-      <button class="btn btn-ghost btn-sm" @tap="clearKpFilter" v-if="kpFilter">查看全部错题</button>
-    </view>
+        <button class="btn btn-ghost btn-sm" @tap="clearKpFilter" v-if="kpFilter">查看全部错题</button>
+      </view>
+      </FadeIn>
 
-    <view v-else class="stack">
+      <view v-else class="stack">
       <view v-for="item in filtered" :key="item.record_id" class="card mistake">
         <view class="m-head">
           <text class="badge">{{ typeText(item.question_type) }}</text>
@@ -130,7 +175,18 @@ function remove(item: Mistake): void {
           <text class="m-kp-text ellipsis">{{ item.knowledge_title || '知识点已删除' }}</text>
         </view>
 
+        <view v-if="explainingId === item.question_id && explanation" class="m-explain">
+          <view class="m-explain-head">
+            <text class="m-cat">错因：{{ explanation.category }}</text>
+            <text class="m-src">第 {{ explanation.sources[0]?.page_start }} 页</text>
+          </view>
+          <text class="m-explain-text">{{ explanation.explanation }}</text>
+        </view>
+
         <view class="m-foot">
+          <view class="m-btn" @tap="explain(item)">
+            {{ explainingId === item.question_id && explanation ? '收起讲解' : '错因讲解' }}
+          </view>
           <view class="m-btn m-btn-primary" @tap="redo(item)">重新练习</view>
           <view class="m-btn" @tap="remove(item)">移除</view>
         </view>
@@ -139,28 +195,41 @@ function remove(item: Mistake): void {
   </view>
 </template>
 
-<style scoped>
+<style scoped lang="scss">
 .tabs {
+  position: relative;
   display: flex;
-  gap: 12rpx;
-  overflow-x: auto;
-  padding: 4rpx 2rpx;
+  padding: 6rpx;
+  border-radius: 16rpx;
+  background: $bg-muted;
+}
+/* 指示器宽度与位移都由内联 style 给出，不依赖节点测量 */
+.tab-ind {
+  position: absolute;
+  top: 6rpx;
+  bottom: 6rpx;
+  left: 6rpx;
+  border-radius: 12rpx;
+  background: $bg-card;
+  box-shadow: 0 2rpx 6rpx rgba(20, 48, 45, 0.08);
+  transition: transform $dur-base cubic-bezier(0.22, 1, 0.36, 1);
 }
 .tab {
-  flex-shrink: 0;
-  padding: 0 28rpx;
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  text-align: center;
   height: 64rpx;
   line-height: 64rpx;
-  border-radius: 999rpx;
-  background: #ffffff;
-  border: 2rpx solid #e2eceb;
-  color: #64748b;
+  border-radius: 12rpx;
+  color: $text-muted;
   font-size: 24rpx;
   font-weight: 600;
+  transition: color $dur-fast ease;
 }
 .tab.active {
-  background: #0f766e;
-  border-color: #0f766e;
+  background: $primary;
+  border-color: $primary;
   color: #ffffff;
 }
 
@@ -173,7 +242,7 @@ function remove(item: Mistake): void {
   background: #f0fdfa;
   border: 1rpx solid #ccfbf1;
   font-size: 22rpx;
-  color: #0f766e;
+  color: $primary;
 }
 .filter-clear {
   font-weight: 700;
@@ -212,9 +281,16 @@ function remove(item: Mistake): void {
 }
 .m-kp-text {
   font-size: 22rpx;
-  color: #94a3b8;
+  color: $text-muted;
   max-width: 520rpx;
 }
+/* 错因讲解卡片：来源固定指向原文页码，便于回看 */
+.m-explain { margin-top: 16rpx; padding: 16rpx; border-radius: 14rpx; background: rgba(15, 118, 110, 0.06); }
+.m-explain-head { display: flex; justify-content: space-between; align-items: center; }
+.m-cat { font-size: 24rpx; font-weight: 600; color: $primary; }
+.m-src { font-size: 20rpx; color: $text-muted; }
+.m-explain-text { display: block; margin-top: 10rpx; font-size: 24rpx; line-height: 1.6; color: $text-main; }
+
 .m-foot {
   margin-top: 20rpx;
   padding-top: 18rpx;
@@ -228,14 +304,14 @@ function remove(item: Mistake): void {
   height: 64rpx;
   line-height: 64rpx;
   border-radius: 999rpx;
-  background: #f2f7f6;
-  color: #475569;
+  background: $bg-muted;
+  color: $text-secondary;
   font-size: 23rpx;
   font-weight: 600;
 }
 .m-btn-primary {
-  background: #e6f7f3;
-  color: #0f766e;
+  background: $primary-light;
+  color: $primary;
 }
 
 .skeleton-line {
@@ -253,8 +329,24 @@ function remove(item: Mistake): void {
   align-items: center;
   gap: 20rpx;
   padding: 88rpx 24rpx;
-  color: #94a3b8;
+  color: $text-muted;
   font-size: 26rpx;
   text-align: center;
+}
+
+/* 筛选标签与操作按钮的按压反馈 */
+.tab,
+.m-btn {
+  transition: transform $dur-instant $ease-out, background-color $dur-fast $ease-out,
+    color $dur-fast $ease-out, border-color $dur-fast $ease-out;
+}
+.tab:active,
+.m-btn:active { transform: scale(0.95); opacity: 0.88; }
+
+@media (prefers-reduced-motion: reduce) {
+  .tab,
+  .m-btn { transition-duration: 1ms; }
+  .tab:active,
+  .m-btn:active { transform: none; }
 }
 </style>

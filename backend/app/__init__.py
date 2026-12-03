@@ -26,18 +26,46 @@ def create_app(config_object=Config) -> Flask:
     with app.app_context():
         os.makedirs(app.config["UPLOAD_FOLDER"], exist_ok=True)
         db.create_all()                    # MVP 直接建表；生产改用 migrations
+        # create_all 只建表不补列：新加字段后旧库需补齐，否则报 no such column
+        from .schema_migrations import apply_migrations
+
+        added = apply_migrations()
+        if added:
+            app.logger.info("schema 自愈：补齐 %d 个缺失列", added)
     return app
 
 
 def _init_cors(app: Flask) -> None:
-    """允许 H5 联调跨域；小程序不受同源限制，此配置主要便利前端调试。"""
+    """配置跨域。小程序不受同源策略约束，此配置只为 H5 联调。"""
+    # 逗号分隔来源 → 白名单集合：去空白、去尾斜杠；显式填 * 时保留任意来源行为（opt-in）
+    raw = app.config.get("CORS_ORIGINS", "")
+    entries = [item.strip().rstrip("/") for item in raw.split(",") if item.strip()]
+    allow_all = "*" in entries
+    allowed = set(entries) - {"*"}
 
-    @app.after_request
-    def add_cors_headers(response):
-        response.headers["Access-Control-Allow-Origin"] = "*"
+    def apply_cors(response):
+        origin = request.headers.get("Origin")
+        if allow_all:
+            response.headers["Access-Control-Allow-Origin"] = "*"
+        elif origin and origin.rstrip("/") in allowed:
+            # 命中白名单才回显该 Origin；未命中则不设置 Allow-Origin（浏览器自然拦截）
+            response.headers["Access-Control-Allow-Origin"] = origin
+            response.headers.add("Vary", "Origin")
         response.headers["Access-Control-Allow-Headers"] = "Content-Type,Authorization"
         response.headers["Access-Control-Allow-Methods"] = "GET,POST,PUT,DELETE,OPTIONS"
         return response
+
+    @app.before_request
+    def handle_preflight():
+        # 仅拦截真正的 CORS 预检请求，避免干扰非 CORS 的 OPTIONS 请求
+        if request.method == "OPTIONS" and "Access-Control-Request-Method" in request.headers:
+            # 预检统一返回 204，CORS 响应头由 after_request 统一附加
+            return app.response_class(status=204)
+        return None
+
+    @app.after_request
+    def add_cors_headers(response):
+        return apply_cors(response)
 
 
 def _fail(code: int, message: str, status: int):

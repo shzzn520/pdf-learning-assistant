@@ -4,9 +4,31 @@
 因此这组用例与前端同源维护（第 2 轮重写后新增）。
 """
 
+import re
+from pathlib import Path
+
+from app.errors import ErrorCode
 from conftest import make_pdf, upload_pdf
 
 API = "/api/v1"
+
+
+def _frontend_error_codes():
+    """从前端 ERR 常量解析出 {名称: 错误码}，用于与后端单一真源比对。"""
+    root = Path(__file__).resolve().parents[2]  # backend/tests -> 项目根
+    text = (root / "frontend" / "src" / "api" / "config.ts").read_text(encoding="utf-8")
+    block = re.search(r"export const ERR = \{(.*?)\} as const", text, re.S)
+    assert block, "前端 config.ts 中未找到 ERR 常量块"
+    return {name: int(code) for name, code in re.findall(r"(\w+):\s*(\d+)", block.group(1))}
+
+
+def _backend_error_codes():
+    """从后端 ErrorCode 类解析出 {名称: 错误码}，作为唯一真源。"""
+    return {
+        name: value
+        for name, value in vars(ErrorCode).items()
+        if name.isupper() and isinstance(value, int)
+    }
 
 
 def _create_course(client, auth, name="联调课程"):
@@ -212,3 +234,14 @@ def test_upload_failure_returns_status_not_500(client, auth):
     data = resp.get_json()["data"]
     assert data["status"] == "failed"
     assert data["error_message"]
+
+
+def test_error_codes_are_single_source_of_truth():
+    """后端 ErrorCode 是唯一真源；前端 ERR 必须逐项对齐，防止新增错误码后提示串号。"""
+    backend = _backend_error_codes()
+    frontend = _frontend_error_codes()
+    assert backend == frontend, (
+        f"错误码漂移：后端独有={set(backend) - set(frontend)}，"
+        f"前端独有={set(frontend) - set(backend)}，"
+        f"值不一致={{{k: (backend[k], frontend[k]) for k in set(backend) & set(frontend) if backend[k] != frontend[k]}}}"
+    )

@@ -3,21 +3,25 @@
   移植自 React Bits CountUp（真实源码：docs/react-bits-source/CountUp/CountUp.jsx）
   原版依赖 motion/react 且 roll 模式依赖 DOM 剪裁，小程序不可直接运行；
   此处保留其 easing 公式（expo / spring / easeOut）、duration/delay/前后缀/千分位逻辑，
-  用 Vue3 + requestAnimationFrame 重写为 count 模式。roll 模式因依赖 DOM 未移植。
+  用 Vue3 重写为 count 模式。帧调度经 utils/raf 适配——小程序逻辑层没有
+  requestAnimationFrame，直调会抛 TypeError。roll 模式因依赖 DOM 未移植。
 -->
 <script setup>
 import { ref, watch, onMounted, onBeforeUnmount } from 'vue'
+import { raf, caf } from '../../utils/raf'
 
 const props = defineProps({
   to: { type: Number, default: 0 },
   from: { type: Number, default: 0 },
-  duration: { type: Number, default: 1.6 }, // 秒
+  duration: { type: Number, default: 2.4 }, // 秒（演示节奏：放慢便于看清滚动过程）
   delay: { type: Number, default: 0 }, // 秒
   separator: { type: String, default: '' },
   prefix: { type: String, default: '' },
   suffix: { type: String, default: '' },
   decimals: { type: Number, default: -1 }, // -1 自动推断
-  easing: { type: String, default: 'expo' } // expo | easeOut | spring | linear
+  easing: { type: String, default: 'expo' }, // expo | easeOut | spring | linear
+  /** 页面 onShow 计数：变化时重新计数（tabBar 页不重新挂载，否则只在首次进入时滚动） */
+  trigger: { type: Number, default: 0 }
 })
 
 const display = ref('')
@@ -61,7 +65,7 @@ function format(v) {
 let rafId = null
 let timerId = null
 function clear() {
-  if (rafId) { cancelAnimationFrame(rafId); rafId = null }
+  if (rafId) { caf(rafId); rafId = null }
   if (timerId) { clearTimeout(timerId); timerId = null }
 }
 function run() {
@@ -77,9 +81,9 @@ function run() {
     const frame = () => {
       const p = total > 0 ? clamp01((Date.now() - startedAt) / total) : 1
       display.value = format(a + (b - a) * ease(p))
-      if (p < 1) rafId = requestAnimationFrame(frame)
+      if (p < 1) rafId = raf(frame)
     }
-    rafId = requestAnimationFrame(frame)
+    rafId = raf(frame)
   }
   if (wait > 0) timerId = setTimeout(start, wait)
   else start()
@@ -88,6 +92,7 @@ function run() {
 onMounted(run)
 watch(() => props.to, run)
 watch(() => props.from, run)
+watch(() => props.trigger, run)
 onBeforeUnmount(clear)
 </script>
 
@@ -95,6 +100,6 @@ onBeforeUnmount(clear)
   <text class="rb-countup"><slot :value="display">{{ display }}</slot></text>
 </template>
 
-<style scoped>
+<style scoped lang="scss">
 .rb-countup { font-variant-numeric: tabular-nums; }
 </style>

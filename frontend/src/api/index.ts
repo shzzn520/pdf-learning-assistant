@@ -6,22 +6,48 @@ import { get, post, put, del, upload } from './request'
 import type {
   AnswerResult,
   AskResult,
+  ChatConversation,
+  ChatHistory,
+  ChatMessage,
+  ChatStartResult,
   CheckinResult,
   Course,
   CourseDetail,
   Difficulty,
   DocumentDetail,
+  DocumentNote,
   FavoriteResult,
+  Flashcard,
+  Friend,
+  FriendAddResult,
+  FriendCandidate,
+  FriendRequest,
+  Leaderboard,
+  FlashcardList,
+  FlashcardRating,
+  FocusSummary,
   GenerateResult,
+  LearningGraph,
+  MindMapResult,
   KnowledgePoint,
   LoginData,
+  MockExam,
   Mistake,
+  MistakeExplanation,
+  NotifyLedger,
+  ParseStatus,
+  NotifyOffResult,
+  NotifySendResult,
+  NotifyStatus,
+  PointsSummary,
   Question,
   QuestionType,
   ReviewCompleteResult,
   ReviewResult,
   ReviewToday,
   StatsSummary,
+  StudyReport,
+  TutorSession,
   UploadResult
 } from '../types/api'
 
@@ -44,13 +70,29 @@ export const courseApi = {
 
 export const documentApi = {
   /**
-   * 上传并解析 PDF。
+   * 上传并解析文档（PDF / Word / Markdown / 纯文本 / 图片）。
    * 注意：解析失败时后端返回 200 + status='failed' + error_message，
    * 页面要按 status 展示，而不是等 HTTP 报错。
    */
-  upload: (courseId: number, filePath: string) =>
-    upload<UploadResult>('/documents/upload', filePath, { course_id: String(courseId) }),
+  /** @param nativeFile H5 原生文件选择得到的 File；小程序端不传 */
+  upload: (courseId: number, filePath: string, nativeFile?: File) =>
+    upload<UploadResult>('/documents/upload', filePath, { course_id: String(courseId) }, nativeFile),
+  /** 粘贴纯文本直接建档并抽取知识点（不落盘文件） */
+  createFromText: (courseId: number, content: string) =>
+    post<UploadResult>('/documents/text', { course_id: courseId, content }),
   detail: (id: number) => get<DocumentDetail>(`/documents/${id}`),
+  /** 异步解析状态：上传返回 parsing 后按 1s 间隔轮询至终态 */
+  parseStatus: (id: number) => get<ParseStatus>(`/documents/${id}/parse-status`),
+  notes: (id: number) => get<DocumentNote[]>(`/documents/${id}/notes`),
+  createNote: (id: number, data: { content: string; page_start: number; page_end?: number; quote?: string }) =>
+    post<DocumentNote>(`/documents/${id}/notes`, data),
+  updateNote: (
+    documentId: number,
+    noteId: number,
+    data: { content: string; page_start: number; page_end?: number; quote?: string }
+  ) => put<DocumentNote>(`/documents/${documentId}/notes/${noteId}`, data),
+  removeNote: (documentId: number, noteId: number) =>
+    del<{ id: number; deleted: boolean }>(`/documents/${documentId}/notes/${noteId}`),
   remove: (id: number) => del<{ id: number; deleted: boolean }>(`/documents/${id}`)
 }
 
@@ -98,10 +140,92 @@ export const reviewApi = {
     post<ReviewCompleteResult>(`/review/${taskId}/complete`, { result }),
   mistakes: (params: MistakeQuery = {}) => get<Mistake[]>('/mistakes', params),
   removeMistake: (recordId: number) =>
-    del<{ record_id: number; removed: boolean }>(`/mistakes/${recordId}`)
+    del<{ record_id: number; removed: boolean }>(`/mistakes/${recordId}`),
+  /** 错题针对性讲解：错因归类与一步式提示 */
+  explainMistake: (questionId: number) =>
+    post<MistakeExplanation>(`/mistakes/${questionId}/explain`)
 }
 
 export const statsApi = {
   summary: () => get<StatsSummary>('/statistics/summary'),
+  /** 阶段学情报告，默认近 7 天 */
+  report: (days = 7) => get<StudyReport>(`/statistics/report?days=${days}`),
   checkin: () => post<CheckinResult>('/checkin')
+}
+
+export const studyApi = {
+  flashcards: (courseId: number) => get<FlashcardList>(`/courses/${courseId}/flashcards`),
+  reviewFlashcard: (cardId: number, rating: FlashcardRating) =>
+    post<Flashcard>(`/flashcards/${cardId}/review`, { rating }),
+  graph: (courseId: number) =>
+    get<LearningGraph>(`/courses/${courseId}/learning-graph`),
+  /** 思维导图：只含可验证归属层级，不推断先修关系 */
+  mindmap: (courseId: number) =>
+    get<MindMapResult>(`/courses/${courseId}/mindmap`),
+  createExam: (
+    courseId: number,
+    data: { count: number; duration_minutes: number; difficulty: Difficulty; types: QuestionType[] }
+  ) => post<MockExam>(`/courses/${courseId}/mock-exams`, { course_id: courseId, ...data }),
+  exam: (examId: number) => get<MockExam>(`/mock-exams/${examId}`),
+  submitExam: (examId: number, answers: Array<{ question_id: number; answer: string }>) =>
+    post<MockExam>(`/mock-exams/${examId}/submit`, { answers }),
+  createTutorSession: (knowledgeId: number) =>
+    post<TutorSession>(`/knowledge/${knowledgeId}/tutor-sessions`, {
+      knowledge_point_id: knowledgeId
+    }),
+  tutorSession: (sessionId: number) => get<TutorSession>(`/tutor-sessions/${sessionId}`),
+  sendTutorMessage: (sessionId: number, message: string) =>
+    post<{ user_message: string; reply: string; session: TutorSession }>(
+      `/tutor-sessions/${sessionId}/messages`,
+      { message }
+    ),
+  focusSummary: () => get<FocusSummary>('/focus'),
+  startFocus: (plannedMinutes: 15 | 25 | 45) =>
+    post<FocusSummary>('/focus', { planned_minutes: plannedMinutes }),
+  finishFocus: (sessionId: number) =>
+    post<FocusSummary>(`/focus/${sessionId}/finish`)
+}
+
+/** 学习与社交激励：积分流水、好友管理、排行榜 */
+export const socialApi = {
+  /** silent=true 时积分接口失败不弹提示，调用方自行兜底（老环境可能缺 /points） */
+  points: (silent = false) => get<PointsSummary>('/points', undefined, { silent }),
+  friends: () => get<Friend[]>('/friends'),
+  /** 待确认的好友申请 */
+  friendRequests: () => get<FriendRequest[]>('/friends/requests'),
+  addFriend: (data: { friend_id?: number; nickname?: string }) =>
+    post<FriendAddResult>('/friends', data),
+  acceptFriend: (friendId: number) =>
+    post<FriendAddResult>(`/friends/${friendId}/accept`),
+  rejectFriend: (friendId: number) =>
+    post<{ user_id: number; removed: number }>(`/friends/${friendId}/reject`),
+  removeFriend: (friendId: number) =>
+    del<{ friend_id: number; removed: number }>(`/friends/${friendId}`),
+  searchUsers: (keyword: string) =>
+    get<FriendCandidate[]>('/friends/search', { keyword }),
+  leaderboard: () => get<Leaderboard>('/leaderboard')
+}
+
+/** 订阅消息：状态、开启、关闭、立即下发（联调） */
+export const notificationApi = {
+  status: () => get<NotifyStatus>('/notifications/status'),
+  subscribe: () => post<NotifyLedger>('/notifications/subscribe'),
+  unsubscribe: () => post<NotifyOffResult>('/notifications/unsubscribe'),
+  sendNow: () => post<NotifySendResult>('/notifications/send-now')
+}
+
+/** 好友聊天：会话列表、发起会话、收发消息 */
+export const chatApi = {
+  /** 我的会话列表（含未读数） */
+  conversations: () => get<ChatConversation[]>('/chat/conversations'),
+  /** 确保与某好友的会话存在，返回会话 ID */
+  start: (peerId: number) => post<ChatStartResult>('/chat/start', { peer_id: peerId }),
+  /** 发送一条消息 */
+  send: (peerId: number, content: string) =>
+    post<ChatMessage>('/chat/messages', { peer_id: peerId, content }),
+  /** 拉取历史消息（读取后自动标记已读） */
+  history: (conversationId: number, limit = 50) =>
+    get<ChatHistory>(`/chat/messages/${conversationId}`, { limit }),
+  /** 我的总未读数 */
+  unread: () => get<{ unread: number }>('/chat/unread')
 }

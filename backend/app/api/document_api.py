@@ -1,4 +1,4 @@
-"""文档接口：上传并解析、详情、删除。"""
+"""文档接口：上传并解析、粘贴纯文本、详情、删除。"""
 
 from flask import Blueprint, request
 
@@ -27,12 +27,38 @@ def upload():
     return ok(document_service.create_and_parse(int(course_id_raw), user.id, upload_file))
 
 
+@bp.post("/documents/text")
+@login_required
+def create_from_text():
+    """POST /documents/text  json: { course_id, content }"""
+    user = current_user()
+    payload = request.get_json(silent=True) or {}
+
+    course_id_raw = str(payload.get("course_id") or "").strip()
+    if not course_id_raw.isdigit():
+        raise BizError(ErrorCode.VALIDATION, "缺少有效的 course_id", 422)
+
+    content = payload.get("content")
+    if not isinstance(content, str):
+        raise BizError(ErrorCode.VALIDATION, "缺少文本内容 content", 422)
+
+    return ok(document_service.create_from_text(int(course_id_raw), user.id, content))
+
+
 @bp.get("/documents/<int:document_id>")
 @login_required
 def detail(document_id: int):
     """GET /documents/{document_id}"""
     user = current_user()
     return ok(document_service.document_detail(document_id, user.id))
+
+
+@bp.get("/documents/<int:document_id>/parse-status")
+@login_required
+def get_parse_status(document_id: int):
+    """GET /documents/{document_id}/parse-status：异步解析状态轮询。"""
+    user = current_user()
+    return ok(document_service.parse_status(document_id, user.id))
 
 
 @bp.delete("/documents/<int:document_id>")

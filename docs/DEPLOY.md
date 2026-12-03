@@ -20,10 +20,33 @@
 cd backend
 pip install -r requirements.txt
 python run_demo.py
-# → 数据库：sqlite:///.../demo.db　AI 模式：mock　监听：http://0.0.0.0:8000/api/v1
+# → 数据库：sqlite:///.../demo.db　AI 模式：workbuddy（未配 .env 时兜底 mock）　监听：http://0.0.0.0:8000/api/v1
 ```
 
-`run_demo.py` 是**实现补充**（PRD/TechDesign 未定义）：让答辩现场不装 MySQL、不配模型 Key 也能跑通全链路。Mock AI 是确定性的——同样的 PDF 每次抽出同样的知识点，出题结果稳定，便于现场复现。
+`run_demo.py` 是**实现补充**（PRD/TechDesign 未定义）：让答辩现场不装 MySQL、不配模型 Key 也能跑通全链路。
+
+### AI 模式（`AI_MODE`，三选一）
+
+| 模式 | 密钥要求 | 特点 | 适用 |
+|---|---|---|---|
+| `workbuddy` | **免密钥** | WorkBuddy 云服务大模型，真实出题质量，无需自备 API Key | **答辩推荐** |
+| `mock` | 无 | 本地确定性规则抽取/出题，结果稳定可复现 | 断网兜底、单元测试 |
+| `openai` | 需自备 Key | 任意 OpenAI 兼容服务 | 需换模型时 |
+
+**启用 WorkBuddy 免密钥通道**（已在 `backend/.env` 配好时无需操作）：
+
+```bash
+cd backend
+# .env 内容（.env 已被 .gitignore 忽略，不会进仓库）
+AI_MODE=workbuddy
+WB_ENDPOINT=https://mp-api.app.workbuddy.host
+WB_PUBLISHABLE_KEY=你的发布密钥
+WB_MODEL=glm-5.3-flash
+```
+
+模型目录可用（`/.cloud/llm/models` 实测）：`glm-5.3-flash`、`deepseek-v4-flash`、`deepseek-v4.1-flash`、`deepseek-v4-pro`、`hunyuan-chat`、`minimax-m3.1-flash`、`mimo-v2.6-pro`、`default`、`auto` 等 14 个。
+
+> ⚠️ 若答辩现场断网，把 `AI_MODE` 改成 `mock` 即可退回本地规则，无需改代码。
 
 **自检（另开终端）**：
 ```bash
@@ -79,15 +102,28 @@ curl http://192.168.1.10:8000/api/v1/courses
 # 返回 {"code":1000,"message":"请先登录"} 即通了（未登录是正常的）
 ```
 
-### 3. 改前端接口地址并重新构建
-```ts
-// frontend/src/api/config.ts
-export const BASE_URL: string = 'http://192.168.1.10:8000/api/v1'
+### 3. 配前端接口地址并重新构建（不改源码）
+
+新建 `frontend/.env.local`（已被 `.gitignore` 忽略，换电脑/换 WiFi 只改这一个文件）：
+
+```bash
+# frontend/.env.local
+VITE_API_BASE=http://192.168.1.10:8000/api/v1
 ```
 ```bash
 cd frontend && npm run build:mp-weixin
 ```
-改完必须**重新构建**，开发者工具不会自动把源码改动同步到 `dist`。
+改完必须**重新构建**，开发者工具不会自动把源码改动同步到 `dist`。想回到模拟器默认值，删掉 `.env.local` 再构建即可（缺省为 `http://localhost:8000/api/v1`）。
+
+> 源码里不再硬编码地址：`src/api/config.ts` 按「`VITE_API_BASE` 优先 → localhost 兜底」取值，见 `frontend/.env.example`。
+
+**推荐：自动探测 IP 构建**。DHCP 分配的局域网 IP 会随网络环境变化（换 WiFi、手机热点），手工改文件容易写错。用下面这条命令，构建前会自动探测当前局域网 IP 并写入 `.env.local`：
+
+```bash
+cd frontend && npm run build:lan
+```
+
+> 脚本位于 `frontend/scripts/sync-lan-ip.mjs`：取「有默认路由的活动 IPv4」，自动排除虚拟网卡（VMware 等）。换网络环境只需重跑这一条命令。
 
 ### 4. 手机与电脑连同一 Wi-Fi
 手机热点也可以，但要注意电脑连手机热点时 IP 会变，需重查。
@@ -124,21 +160,32 @@ gunicorn -w 4 -b 0.0.0.0:8000 "app:create_app()"
 | 组件 | 说明 |
 |---|---|
 | Nginx | 反向代理 + HTTPS 终结 |
-| MySQL 8 | 建表：应用启动 `create_all`，或 `mysql < sql/init.sql` |
+| MySQL 8 | 建表推荐 `mysql < sql/init.sql`：`init.sql` 已补齐 `notify_subscriptions`、`point_ledgers`、`friendships` 三张新表及 `users.points`，是合法且完整的建表路径。应用启动 `create_all` 亦可建表，但只建新表不补旧列，旧库补列依赖 `schema_migrations` |
 | Redis + Celery | 可选；MVP 解析/出题同步执行，长文档多时再异步化 |
 | 对象存储 | `document_service` 已隔离存储路径，可替换为 COS/OSS |
-| 密钥 | 全部走环境变量（`SECRET_KEY`、`AI_API_KEY`、`WECHAT_SECRET`），禁止入库或进小程序包 |
+| 密钥 | 全部走环境变量（`SECRET_KEY`、`WB_PUBLISHABLE_KEY`、`AI_API_KEY`、`WECHAT_SECRET`），禁止入库或进小程序包 |
+| 跨域来源 | `CORS_ORIGINS`：逗号分隔的 H5 联调来源白名单（默认 `http://localhost:5173,http://127.0.0.1:5173`）；仅用于 H5 联调，生产改为真实域名，不要留 `*`（`*` 需显式 opt-in） |
+| 测试登录 | `TEST_LOGIN_ENABLED`：演示/开发环境默认 `1`（允许免密测试登录）；**生产必须设 `0`** 关闭该入口 |
 
-接真实模型：`AI_MOCK=0` + `AI_API_KEY` / `AI_API_BASE` / `AI_MODEL`（OpenAI 兼容）。
+> 两个新增环境变量均在 `backend/app/config.py` 读取：CORS 白名单在 `app/__init__.py` 的 `after_request` 钩子中解析，`TEST_LOGIN_ENABLED=0` 时 `POST /auth/test-login` 不可用。生产部署前核对 `.env`。
+
+接真实模型（三选一，见第二节表格）：
+- **免密钥**：`AI_MODE=workbuddy` + `WB_ENDPOINT` / `WB_PUBLISHABLE_KEY` / `WB_MODEL`（WorkBuddy 云服务，推荐）
+- **自备 Key**：`AI_MODE=openai` + `AI_BASE_URL` / `AI_API_KEY` / `AI_MODEL`（任意 OpenAI 兼容服务）
+- **离线兜底**：`AI_MODE=mock`
+
 微信登录：配置 `WECHAT_APPID` / `WECHAT_SECRET` 后 `POST /auth/wechat-login` 才可用；未配置时返回 503，不伪造登录。
 
 ---
 
 ## 六、已知边界（如实说明）
 
-- **仅支持文字型 PDF**：扫描件解析返回 `status=failed` + 明确提示，OCR 为后续项（PRD 5/9 已列为范围外）。
+- **支持 PDF / Word(.docx) / Markdown / 纯文本(.txt) / 图片**：PDF 有文字层走直接提取；扫描件（无文字层）自动 OCR，OCR 复用 WorkBuddy 视觉模型（免密钥，实测中文识别准确）。Word 需 `python-docx`（已列入 requirements）；老版 `.doc` 不支持，请另存为 `.docx`。图片（png/jpg/jpeg/webp/bmp/gif）经视觉模型识别文字并理解图表语义；纯文本可在课程详情页直接粘贴（`POST /documents/text`，不落盘）。
+- **来源单位按格式区分**：PDF「第 N 页」、Word/Markdown「第 N 节」、纯文本「第 N 段」、图片「第 N 图」。
+- **图片会自动缩放**：超长边等比缩到 2000px 以内，降低 base64 体积与模型耗时（实测识别精度不受影响）。手机大图建议用「拍照或从相册选图片」入口。
 - **上传体积 ≤20MB**，超限 1010；加密 PDF 直接拒绝。
-- **解析同步执行**：大文件会让请求变慢，高并发需按 TechDesign 接 Celery。
+- **解析同步执行**：大文件会让请求变慢，高并发需按 TechDesign 接 Celery。扫描件与图片 OCR 会额外消耗一次模型调用，耗时更长。
 - **判分是规则比对**：填空只做去空白/忽略大小写/去标点的精确比对，语义等价的表述不判对。
 - **微信登录依赖服务端凭证**：未配置时只能用测试登录。
-- **小程序端不能直接传 PDF 给后端**：用 `wx.chooseMessageFile` 从聊天记录选择，所以提示里写了「先发到文件传输助手」。
+- **小程序端选文件的方式**：文档用 `wx.chooseMessageFile` 从聊天记录选择（提示里写了「先发到文件传输助手」）；图片走 `wx.chooseImage` 拍照或相册，更自然。
+- **改表结构需注意**：`db.create_all()` 只建表不补列。新增字段后旧库会报 `no such column`；项目内置了 `schema_migrations` 在启动时自动补列（只加列、不改类型），生产环境建议走正式 migration。

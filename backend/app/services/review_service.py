@@ -5,7 +5,8 @@ from typing import Dict, List, Optional
 
 from ..errors import BizError, ErrorCode
 from ..extensions import db
-from ..models import AnswerRecord, KnowledgePoint, Question, ReviewTask, utcnow
+from ..models import AnswerRecord, Document, KnowledgePoint, Question, ReviewTask, utcnow
+from . import points_service
 from .knowledge_service import get_owned_knowledge
 
 # 已确认决策：天级序列 1/2/4/7/15/30；答错次日复习
@@ -104,6 +105,9 @@ def complete_task(task_id: int, user_id: int, result: str = "know") -> dict:
         raise BizError(ErrorCode.TASK_NOT_FOUND, "复习任务不存在", 404)
     if task.user_id != user_id:
         raise BizError(ErrorCode.FORBIDDEN, "无权操作该任务", 403)
+    # 状态校验：同一任务只能完成一次，避免重复点击生成多条后续任务
+    if task.status != ReviewTask.STATUS_PENDING:
+        raise BizError(ErrorCode.VALIDATION, "该复习任务已处理，不能重复完成", 400)
 
     if result == "unknown":
         task.status = ReviewTask.STATUS_SKIPPED
@@ -127,20 +131,38 @@ def complete_task(task_id: int, user_id: int, result: str = "know") -> dict:
         review_count=task.review_count,
     ))
     db.session.commit()
+
+    # 完成即加分：掌握与「再看看」给不同分值，流水以任务 ID 去重
+    reason = (
+        points_service.REASON_REVIEW_KNOW if result == "know"
+        else points_service.REASON_REVIEW_UNKNOWN
+    )
+    points = points_service.award(user_id, reason, str(task.id))
     return {
         "task_id": task.id,
         "status": task.status,
         "next_due_at": next_due.isoformat(),
         "interval_days": days,
+        "points_earned": int(points["amount"]),
+        "points_total": int(points["points_total"]),
+        "reason_label": points["reason_label"],
     }
 
 
-def list_mistakes(user_id: int, course_id: int = None, kp_id: int = None) -> List[dict]:
-    """错题本：同一题聚合错误次数，按最近答错时间倒序。"""
+def list_mistakes(
+    user_id: int, course_id: int = None, kp_id: int = None,
+    page: int = 1, page_size: int = 0,
+) -> List[dict]:
+    """错题本：同一题聚合错误次数，按最近答错时间倒序。
+
+    一次 join 取出题目/知识点/文档，消除逐条 db.session.get 的 N+1；
+    page_size>0 时按页码切片，默认 0 保持旧行为（返回全部）。
+    """
     stmt = (
-        db.select(AnswerRecord)
+        db.select(AnswerRecord, Question, KnowledgePoint, Document)
         .join(Question, AnswerRecord.question_id == Question.id)
         .join(KnowledgePoint, Question.knowledge_point_id == KnowledgePoint.id)
+        .join(Document, KnowledgePoint.document_id == Document.id)
         .where(
             AnswerRecord.user_id == user_id,
             AnswerRecord.is_correct.is_(False),
@@ -150,18 +172,14 @@ def list_mistakes(user_id: int, course_id: int = None, kp_id: int = None) -> Lis
     )
     if kp_id:
         stmt = stmt.where(Question.knowledge_point_id == kp_id)
+    if course_id:
+        stmt = stmt.where(Document.course_id == course_id)
+    stmt = stmt.where(Document.deleted_at.is_(None))
 
-    rows = db.session.execute(stmt).scalars().all()
+    rows = db.session.execute(stmt).all()
 
     grouped: Dict[int, dict] = {}
-    for record in rows:
-        question = record.question
-        kp = db.session.get(KnowledgePoint, question.knowledge_point_id)
-        if course_id and (kp is None or kp.document.course_id != course_id):
-            continue
-        if kp is not None and kp.document.deleted_at is not None:
-            continue
-
+    for record, question, kp, _doc in rows:
         item = grouped.get(question.id)
         if item is None:
             grouped[question.id] = {
@@ -171,13 +189,86 @@ def list_mistakes(user_id: int, course_id: int = None, kp_id: int = None) -> Lis
                 "question_type": question.question_type,
                 "options": question.options or [],
                 "knowledge_point_id": question.knowledge_point_id,
-                "knowledge_title": kp.title if kp else "",
+                "knowledge_title": kp.title,
                 "wrong_count": 1,
                 "last_answered_at": record.answered_at.isoformat(),
             }
         else:
             item["wrong_count"] += 1
-    return list(grouped.values())
+
+    result = list(grouped.values())
+    if page_size > 0:
+        start = (max(1, int(page)) - 1) * int(page_size)
+        result = result[start:start + int(page_size)]
+    return result
+
+
+def explain_mistake(question_id: int, user_id: int) -> dict:
+    """错题针对性讲解：错因归类 + 一步式提示，绑定原文来源。
+
+    复用 ai_service 的降级链路；Mock 模式返回模板化讲解，保证离线可演示。
+    """
+    from . import ai_service
+
+    record = db.session.execute(
+        db.select(AnswerRecord).where(
+            AnswerRecord.question_id == question_id,
+            AnswerRecord.user_id == user_id,
+            AnswerRecord.is_correct.is_(False),
+            AnswerRecord.removed_at.is_(None),
+        ).order_by(AnswerRecord.answered_at.desc()).limit(1)
+    ).scalars().first()
+    if record is None:
+        raise BizError(ErrorCode.RECORD_NOT_FOUND, "错题记录不存在", 404)
+
+    question = db.session.get(Question, question_id)
+    kp = db.session.get(KnowledgePoint, question.knowledge_point_id)
+    if kp is None:
+        raise BizError(ErrorCode.KNOWLEDGE_NOT_FOUND, "知识点不存在", 404)
+    sources = [{
+        "page_start": kp.page_start,
+        "page_end": kp.page_end,
+        "knowledge_point_id": kp.id,
+        "title": kp.title,
+    }]
+
+    categories = ["概念混淆", "计算失误", "审题偏差", "记忆遗忘"]
+    if not ai_service._use_real_model():
+        # 模板兜底：按题型给出可执行的复习动作，不编造具体错因
+        hint = (
+            f"回到第 {kp.page_start}-{kp.page_end} 页，重读「{kp.title}」相关段落，"
+            "先写出关键结论，再对照自己的作答找出差异。"
+        )
+        return {
+            "question_id": question_id,
+            "category": "待归类",
+            "explanation": hint,
+            "sources": sources,
+        }
+
+    prompt = (
+        "你是学习导师。针对这道错题，先判断错因属于"
+        "「概念混淆/计算失误/审题偏差/记忆遗忘」中的哪一类，"
+        "再给出一步式提示与同类题复习建议。不要直接公布最终答案。\n"
+        f"题目：{question.question_text}\n"
+        f"学生答案：{record.user_answer}\n"
+        f"资料（第 {kp.page_start}-{kp.page_end} 页）：{kp.content[:2000]}\n\n"
+        "只输出 JSON：{\"category\": \"...\", \"explanation\": \"...\"}。"
+    )
+    raw = ai_service._with_mock_fallback(
+        lambda: ai_service._chat([{"role": "user", "content": prompt}]),
+        lambda: '{"category": "待归类", "explanation": "请回看原文并重新推导。"}',
+    )
+    data = ai_service._loads_json(raw)
+    category = str(data.get("category") or "待归类")
+    if category not in categories:
+        category = "待归类"
+    return {
+        "question_id": question_id,
+        "category": category,
+        "explanation": str(data.get("explanation") or "请回看原文并重新推导。"),
+        "sources": sources,
+    }
 
 
 def remove_mistake(record_id: int, user_id: int) -> dict:

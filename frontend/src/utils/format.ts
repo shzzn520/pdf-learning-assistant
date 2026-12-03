@@ -68,11 +68,28 @@ export function fileSize(bytes?: number | null): string {
   return `${(size / 1024 / 1024).toFixed(1)} MB`
 }
 
-/** 页码范围：第 3 页 / 第 3-5 页。 */
-export function pageRange(start?: number | null, end?: number | null): string {
+/**
+ * 页码/章节/图/段落范围：第 3 页 / 第 3-5 页 / 第 2 节 / 第 1 图 / 第 4 段。
+ * unit 由文档格式决定：PDF 用「页」，Word/Markdown 用「节」，图片用「图」，粘贴文本用「段」。
+ */
+export function pageRange(start?: number | null, end?: number | null, unit: string = '页'): string {
   if (!start) return ''
-  if (!end || end === start) return `第 ${start} 页`
-  return `第 ${start}-${end} 页`
+  if (!end || end === start) return `第 ${start} ${unit}`
+  return `第 ${start}-${end} ${unit}`
+}
+
+/** 来源格式 → 知识点来源单位。与后端 document_service._UNIT_BY_FORMAT 保持一致。 */
+export const UNIT_BY_FORMAT: Record<string, string> = {
+  pdf: '页',
+  docx: '节',
+  md: '节',
+  image: '图',
+  text: '段'
+}
+
+/** 取来源单位；未知格式按「节」兜底。 */
+export function unitOfFormat(fileFormat?: string | null): string {
+  return UNIT_BY_FORMAT[fileFormat || 'pdf'] || '节'
 }
 
 /** 正确率百分比（后端给 0~1 小数）。 */

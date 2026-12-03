@@ -24,6 +24,17 @@ FIELD_LABELS = {
     "answer": "答案",
     "question": "问题",
     "knowledge_point_id": "知识点 ID",
+    "course_id": "课程 ID",
+    "duration_minutes": "考试时长",
+    "rating": "记忆反馈",
+    "message": "辅导消息",
+    "content": "笔记内容",
+    "page_start": "起始页/节",
+    "page_end": "结束页/节",
+    "answers": "答题列表",
+    "planned_minutes": "专注时长",
+    "friend_id": "好友 ID",
+    "keyword": "搜索关键词",
 }
 
 
@@ -48,7 +59,7 @@ class TestLoginIn(BaseSchema):
 
 
 class WechatLoginIn(BaseSchema):
-    """微信登录：MVP 用 code 换取占位 openid，不调用真实微信接口。"""
+    """微信登录：配置 AppID/AppSecret 时用 code 调用微信 code2session 换取真实 openid，未配置时降级为本地派生 openid。"""
 
     code: str = Field(min_length=1, max_length=128)
     nickname: Optional[str] = Field(default=None, max_length=100)
@@ -140,6 +151,101 @@ class ReviewCompleteIn(BaseSchema):
     """完成/跳过复习：result 决定下一次间隔。"""
 
     result: Literal["know", "unknown"] = "know"
+
+
+class FlashcardReviewIn(BaseSchema):
+    rating: Literal["again", "hard", "good", "easy"]
+
+
+class MockExamCreateIn(BaseSchema):
+    course_id: int = Field(ge=1)
+    count: int = Field(default=10, ge=1, le=30)
+    duration_minutes: int = Field(default=15, ge=5, le=120)
+    difficulty: Difficulty = "medium"
+    types: List[QuestionType] = Field(default_factory=lambda: ["single", "multiple"])
+
+    @field_validator("types")
+    @classmethod
+    def exam_types_not_empty(cls, value: List[str]) -> List[str]:
+        if not value:
+            raise ValueError("题型不能为空")
+        return list(dict.fromkeys(value))
+
+
+class ExamAnswerIn(BaseSchema):
+    question_id: int = Field(ge=1)
+    answer: str = Field(default="", max_length=2000)
+
+
+class MockExamSubmitIn(BaseSchema):
+    answers: List[ExamAnswerIn] = Field(default_factory=list)
+
+
+class TutorSessionCreateIn(BaseSchema):
+    knowledge_point_id: int = Field(ge=1)
+
+
+class TutorMessageIn(BaseSchema):
+    message: str = Field(min_length=1, max_length=1000)
+
+    @field_validator("message")
+    @classmethod
+    def message_not_blank(cls, value: str) -> str:
+        value = (value or "").strip()
+        if not value:
+            raise ValueError("辅导消息不能为空")
+        return value
+
+
+class DocumentNoteIn(BaseSchema):
+    content: str = Field(min_length=1, max_length=4000)
+    page_start: int = Field(default=1, ge=1)
+    page_end: Optional[int] = Field(default=None, ge=1)
+    quote: Optional[str] = Field(default=None, max_length=1000)
+
+    @field_validator("content")
+    @classmethod
+    def note_not_blank(cls, value: str) -> str:
+        value = (value or "").strip()
+        if not value:
+            raise ValueError("笔记内容不能为空")
+        return value
+
+
+class FocusSessionStartIn(BaseSchema):
+    planned_minutes: Literal[15, 25, 45] = 25
+
+
+class FriendAddIn(BaseSchema):
+    """添加好友：传用户 ID，或传完整昵称（精确匹配，须唯一）。"""
+
+    friend_id: Optional[int] = Field(default=None, ge=1)
+    nickname: Optional[str] = Field(default=None, max_length=100)
+
+    @property
+    def clean_nickname(self) -> str:
+        return (self.nickname or "").strip()
+
+
+class ChatStartIn(BaseSchema):
+    """发起聊天：对方必须是已确认好友。"""
+
+    peer_id: int = Field(ge=1)
+
+
+class ChatSendIn(BaseSchema):
+    """发送消息：内容非空且不超过 500 字。"""
+
+    peer_id: int = Field(ge=1)
+    content: str = Field(min_length=1, max_length=500)
+
+    @field_validator("content")
+    @classmethod
+    def content_not_blank(cls, value: str) -> str:
+        value = (value or "").strip()
+        if not value:
+            raise ValueError("消息内容不能为空")
+        return value
 
 
 def validate_payload(schema_cls, payload: dict):

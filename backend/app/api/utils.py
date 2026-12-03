@@ -2,13 +2,20 @@
 
 from flask import jsonify, request
 
+from ..degrade import is_degraded
 from ..errors import BizError, ErrorCode
 from ..schemas import validate_payload
 
 
 def ok(data=None, message: str = "success"):
-    """统一成功响应：{code, message, data}（TechDesign 第 7 节）。"""
-    return jsonify({"code": ErrorCode.OK, "message": message, "data": data})
+    """统一成功响应：{code, message, data}（TechDesign 第 7 节）。
+
+    AI 降级时额外附 degraded=true，便于前端提示与演示观测；未降级时保持原响应形状。
+    """
+    body = {"code": ErrorCode.OK, "message": message, "data": data}
+    if is_degraded():
+        body["degraded"] = True
+    return jsonify(body)
 
 
 def json_body(schema_cls):
