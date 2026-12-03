@@ -18,6 +18,10 @@ frontend/.env.local.bak
 # 编辑器本地配置
 .vscode/
 
+# 真题题库原始数据：受来源许可证限制，不入库（仅保留自建示例）
+backend/data/exam_bank/raw/
+backend/data/exam_bank/private/
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]

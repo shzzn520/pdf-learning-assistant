@@ -80,6 +80,19 @@ export interface UploadResult {
   knowledge_count: number
 }
 
+/** 真题来源信息：仅 source_type=exam 时下发 */
+export interface QuestionSource {
+  exam_type: 'kaoyan' | 'guokao' | 'shengkao' | 'sample'
+  subject: string
+  year: number | null
+  region: string | null
+  paper: string | null
+  question_no: string | null
+  label: string
+  license: string | null
+  verified: boolean
+}
+
 export interface Question {
   id: number
   knowledge_point_id: number
@@ -87,12 +100,17 @@ export interface Question {
   difficulty: Difficulty
   question_text: string
   options: string[]
+  /** ai=模型生成，exam=真题题库 */
+  source_type?: 'ai' | 'exam'
+  source?: QuestionSource
 }
 
 export interface GenerateResult {
   knowledge_point_id: number
   count: number
   questions: Question[]
+  /** 本次出题的来源构成，用于页面提示“真题 N + AI M” */
+  source_breakdown?: { exam: number; ai: number }
 }
 
 export interface AnswerResult {

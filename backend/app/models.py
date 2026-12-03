@@ -156,8 +156,97 @@ class KnowledgePoint(TimestampMixin, db.Model):
         }
 
 
+class ExamQuestion(TimestampMixin, db.Model):
+    """真题题库条目：与知识点解耦，通过 ExamQuestionTag 关联。
+
+    设计要点：
+    - 真题可服务多个课程/知识点，因此不直接挂在 knowledge_point 下；
+    - fingerprint 用「考试+年份+卷别+题号+题干」哈希去重，支持重复导入幂等；
+    - license_note 记录来源许可证，前端与文档据此标注，避免误分发。
+    """
+
+    __tablename__ = "exam_questions"
+
+    EXAM_TYPES = ("kaoyan", "guokao", "shengkao", "sample")
+
+    id = db.Column(BigIntPK, primary_key=True, autoincrement=True)
+    exam_type = db.Column(db.String(30), nullable=False, index=True)
+    subject = db.Column(db.String(50), nullable=False, default="")
+    year = db.Column(db.Integer, nullable=True, index=True)
+    region = db.Column(db.String(50), nullable=True)
+    paper = db.Column(db.String(100), nullable=True)
+    question_no = db.Column(db.String(30), nullable=True)
+    question_type = db.Column(db.String(20), nullable=False, index=True)
+    difficulty = db.Column(db.String(10), nullable=False, default="medium")
+    question_text = db.Column(db.Text, nullable=False)
+    options = db.Column("options_json", db.JSON, nullable=True)
+    answer_text = db.Column(db.Text, nullable=False)
+    explanation = db.Column(db.Text, nullable=True)
+    source_url = db.Column(db.String(500), nullable=True)
+    license_note = db.Column(db.String(120), nullable=True)
+    verified = db.Column(db.Boolean, nullable=False, default=False)
+    fingerprint = db.Column(db.String(64), nullable=False, unique=True, index=True)
+
+    def source_label(self) -> str:
+        """给前端展示的来源标签，如「2023 · 考研数学一 · 第 5 题」。"""
+        parts = []
+        if self.year:
+            parts.append(str(self.year))
+        if self.exam_type == "kaoyan":
+            parts.append(f"考研{self.subject or '数学'}")
+        elif self.exam_type == "guokao":
+            parts.append("国考行测")
+        elif self.exam_type == "shengkao":
+            parts.append(f"{(self.region or '')}省考行测".strip())
+        elif self.exam_type == "sample":
+            parts.append("题库示例")
+        # 卷别与考试名重复时（如 paper=考研数学一）不重复展示
+        if self.paper and self.paper not in parts:
+            parts.append(self.paper)
+        if self.question_no:
+            parts.append(f"第 {self.question_no} 题")
+        return " · ".join(parts) or "真题"
+
+    def to_source_dict(self) -> dict:
+        return {
+            "exam_type": self.exam_type,
+            "subject": self.subject,
+            "year": self.year,
+            "region": self.region,
+            "paper": self.paper,
+            "question_no": self.question_no,
+            "label": self.source_label(),
+            "license": self.license_note,
+            "verified": bool(self.verified),
+        }
+
+
+class ExamQuestionTag(db.Model):
+    """真题 ↔ 知识点标签：confidence 支持后续做相关性排序。"""
+
+    __tablename__ = "exam_question_tags"
+    __table_args__ = (
+        db.UniqueConstraint(
+            "exam_question_id", "knowledge_point_id", name="uq_exam_tag_kp",
+        ),
+    )
+
+    id = db.Column(BigIntPK, primary_key=True, autoincrement=True)
+    exam_question_id = db.Column(
+        BigIntPK, db.ForeignKey("exam_questions.id"), nullable=False, index=True
+    )
+    knowledge_point_id = db.Column(
+        BigIntPK, db.ForeignKey("knowledge_points.id"), nullable=False, index=True
+    )
+    confidence = db.Column(db.Float, nullable=False, default=1.0)
+    tagged_by = db.Column(db.String(20), nullable=False, default="manual")
+
+
 class Question(TimestampMixin, db.Model):
-    """题目：四种题型，options 以 JSON 存储（AGENTS 数据库规范）。"""
+    """题目：四种题型，options 以 JSON 存储（AGENTS 数据库规范）。
+
+    source_type 区分来源：ai（模型生成）/ exam（真题题库落库）。
+    """
 
     __tablename__ = "questions"
 
@@ -174,8 +263,13 @@ class Question(TimestampMixin, db.Model):
     options = db.Column("options_json", db.JSON, nullable=True)
     answer_text = db.Column(db.Text, nullable=False)
     explanation = db.Column(db.Text, nullable=True)
+    source_type = db.Column(db.String(10), nullable=False, default="ai", index=True)
+    exam_question_id = db.Column(
+        BigIntPK, db.ForeignKey("exam_questions.id"), nullable=True, index=True
+    )
 
     knowledge_point = db.relationship("KnowledgePoint", back_populates="questions")
+    exam_question = db.relationship("ExamQuestion")
 
     def to_dict(self, with_answer: bool = False) -> dict:
         """默认不下发答案，避免练习页直接暴露正确选项。"""
@@ -186,7 +280,11 @@ class Question(TimestampMixin, db.Model):
             "difficulty": self.difficulty,
             "question_text": self.question_text,
             "options": self.options or [],
+            "source_type": self.source_type or "ai",
         }
+        # 真题才下发来源，避免 AI 题多出无意义字段
+        if self.source_type == "exam" and self.exam_question is not None:
+            data["source"] = self.exam_question.to_source_dict()
         if with_answer:
             data["answer_text"] = self.answer_text
             data["explanation"] = self.explanation

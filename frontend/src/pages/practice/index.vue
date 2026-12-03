@@ -114,6 +114,14 @@ async function start(): Promise<void> {
     answeredCount.value = 0
     resetAnswer()
     mode.value = 'quiz'
+    // 告知来源构成，让“真题优先、AI 补足”的规则对用户可见
+    const breakdown = data.source_breakdown
+    if (breakdown && (breakdown.exam || breakdown.ai)) {
+      const parts: string[] = []
+      if (breakdown.exam) parts.push(`真题 ${breakdown.exam}`)
+      if (breakdown.ai) parts.push(`AI ${breakdown.ai}`)
+      uni.showToast({ title: parts.join(' + '), icon: 'none' })
+    }
   } catch (e) {
     /* 已提示 */
   } finally {
@@ -267,6 +275,9 @@ function goBack() {
         <view class="q-tags">
           <text class="badge">{{ typeText(current.question_type) }}</text>
           <text class="badge badge-neutral">{{ difficultyText(current.difficulty) }}</text>
+          <!-- 真题优先展示来源，AI 题明确标注，避免把生成题误当真题 -->
+          <text v-if="current.source" class="badge badge-exam">{{ current.source.label }}</text>
+          <text v-else class="badge badge-ai">AI 生成</text>
         </view>
         <view class="q-stem">{{ current.question_text }}</view>
 

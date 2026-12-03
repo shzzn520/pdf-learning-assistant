@@ -188,12 +188,21 @@
 ```json
 // 请求
 { "count": 8, "difficulty": "medium", "types": ["single", "multiple", "boolean", "fill"] }
-// 响应
-{ "knowledge_point_id": 1, "count": 8, "questions": [ { "id": 1, "question_type": "single",
-  "difficulty": "medium", "question_text": "…", "options": ["甲", "乙", "丙", "丁"] } ] }
+// 响应（真题优先，AI 补足）
+{ "knowledge_point_id": 1, "count": 8,
+  "source_breakdown": { "exam": 2, "ai": 6 },
+  "questions": [
+    { "id": 1, "question_type": "single", "difficulty": "medium",
+      "question_text": "…", "options": ["甲", "乙", "丙", "丁"],
+      "source_type": "exam",
+      "source": { "label": "2024 · 考研数学一 · 第 5 题", "license": "CC BY-NC-SA 4.0", "verified": true } },
+    { "id": 2, "question_type": "single", "difficulty": "medium",
+      "question_text": "…", "options": ["甲", "乙", "丙", "丁"], "source_type": "ai" }
+  ] }
 ```
 - `count` 1–50；`types` 不可为空，去重保序；难度 `easy|medium|hard`。
 - 知识点 ID 以路径为准，body 里的 `knowledge_point_id` 仅兼容，不一致 → 1007。
+- `source_type=exam` 时附带 `source`（考试/年份/题号/许可证）；同一知识点已出过的真题不会重复落库。
 
 ### GET `/questions/{knowledge_id}`
 按知识点列出题目，**不含答案**。

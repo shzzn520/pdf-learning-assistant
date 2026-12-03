@@ -149,6 +149,16 @@ page {
 .badge-success { background: $success-light; color: $success; }
 .badge-warning { background: $warning-light; color: $warning; }
 .badge-danger { background: $danger-light; color: $danger; }
+/* 真题来源徽标：可能较长（年份+考试+题号），单行省略 */
+.badge-exam {
+  background: $warning-light;
+  color: $warning;
+  max-width: 380rpx;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.badge-ai { background: $bg-muted; color: $text-secondary; }
 
 /* ---------- 列表项 ---------- */
 .list-item {

@@ -5,33 +5,57 @@ from typing import List
 from ..errors import BizError, ErrorCode
 from ..extensions import db
 from ..models import AnswerRecord, KnowledgePoint, Question, utcnow
-from . import ai_service, grading_service, review_service
+from . import ai_service, grading_service, question_bank_service, review_service
 from .knowledge_service import get_owned_knowledge
 
 
 def generate(kp_id: int, user_id: int, count: int, difficulty: str, types: List[str]) -> dict:
-    """按知识点生成题目并入库；先校验归属再调用模型（AGENTS 安全要求）。"""
-    kp = get_owned_knowledge(kp_id, user_id)
-    rows = ai_service.generate_questions(kp, count, difficulty, types)
+    """按知识点出题：**真题优先，AI 补足**。
 
-    created = []
-    for row in rows:
-        question = Question(
-            knowledge_point_id=kp.id,
-            question_type=row["question_type"],
-            difficulty=row["difficulty"],
-            question_text=row["question_text"],
-            options=row["options"],
-            answer_text=row["answer_text"],
-            explanation=row["explanation"],
+    流程：
+    1. 从真题题库按知识点标签检索（同一知识点已出过的真题不重复）；
+    2. 数量不足时调用模型生成剩余题目；
+    3. 返回 source_breakdown，前端据此标注“真题 / AI 生成”并做统计。
+    """
+    kp = get_owned_knowledge(kp_id, user_id)
+
+    # 已在练习中出现过的真题不再重复落库，避免同一题反复出现
+    existing = question_bank_service.existing_exam_questions(kp.id)
+    candidates = question_bank_service.pick_for_knowledge(kp.id, count, difficulty, types)
+    selected = [item for item in candidates if item.id not in existing][:count]
+
+    exam_created = question_bank_service.materialize(kp, selected)
+
+    # 真题不足时用 AI 补齐；难度为 mixed 时模型侧按 medium 处理
+    remain = max(0, count - len(exam_created))
+    ai_created = []
+    if remain:
+        rows = ai_service.generate_questions(
+            kp, remain, difficulty if difficulty != "mixed" else "medium", types
         )
-        db.session.add(question)
-        created.append(question)
+        for row in rows:
+            question = Question(
+                knowledge_point_id=kp.id,
+                question_type=row["question_type"],
+                difficulty=row["difficulty"],
+                question_text=row["question_text"],
+                options=row["options"],
+                answer_text=row["answer_text"],
+                explanation=row["explanation"],
+                source_type="ai",
+            )
+            db.session.add(question)
+            ai_created.append(question)
 
     db.session.commit()
+    created = exam_created + ai_created
     # 返回时不带答案，防止练习页直接拿到正确答案
-    return {"knowledge_point_id": kp.id, "count": len(created),
-            "questions": [q.to_dict() for q in created]}
+    return {
+        "knowledge_point_id": kp.id,
+        "count": len(created),
+        "questions": [q.to_dict() for q in created],
+        "source_breakdown": {"exam": len(exam_created), "ai": len(ai_created)},
+    }
 
 
 def list_by_knowledge(kp_id: int, user_id: int) -> list:
