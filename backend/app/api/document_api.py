@@ -61,6 +61,14 @@ def get_parse_status(document_id: int):
     return ok(document_service.parse_status(document_id, user.id))
 
 
+@bp.get("/documents/<int:document_id>/export")
+@login_required
+def export_markdown(document_id: int):
+    """GET /documents/{document_id}/export：导出 Markdown 复习讲义。"""
+    user = current_user()
+    return ok(document_service.export_markdown(document_id, user.id))
+
+
 @bp.delete("/documents/<int:document_id>")
 @login_required
 def delete(document_id: int):

@@ -35,7 +35,7 @@ function onTap() {
   width: 88rpx;
   height: 52rpx;
   border-radius: 999rpx;
-  background: #D8E3E1;
+  background: $border;
   transition: background $dur-fast ease;
   flex: none;
 }
@@ -56,7 +56,7 @@ function onTap() {
   height: 44rpx;
   border-radius: 50%;
   background: #fff;
-  box-shadow: 0 2rpx 6rpx rgba(20, 48, 45, 0.18);
+  box-shadow: 0 2rpx 6rpx rgba(30, 27, 75, 0.2);
   transition: transform $dur-fast cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 

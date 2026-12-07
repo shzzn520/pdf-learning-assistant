@@ -153,6 +153,35 @@ def validate_upload(filename: str, size: int, head: bytes, max_bytes: int) -> st
 
 
 # --------------------------------------------------------------------------- #
+# OCR 结果归一化
+# --------------------------------------------------------------------------- #
+# 视觉模型对空白页常返回「（图片中无可识别的文字）」这类说明，而不是空串。
+# 若把它当作正文，空白扫描件会被误判为解析成功，并污染后续知识点与出题。
+_NO_TEXT_HINT = re.compile(
+    r"(无可识别的文字|没有可识别的文字|未识别到.{0,4}文字|未能识别.{0,4}文字|"
+    r"没有文字|无文字|空白页|图片为空|无内容|"
+    r"no\s+(?:readable\s+)?text|blank\s+page|empty\s+image)",
+    re.IGNORECASE,
+)
+
+
+def _ocr_text_or_empty(text: str) -> str:
+    """把模型的「无文字」占位回复归一为空串，保留正常识别结果。
+
+    仅当整段回复很短、命中无内容提示且不含冒号/换行时才判空；
+    这样不会误杀「无文字，但图中表格为……」这类包含有效内容的混合输出。
+    """
+    value = (text or "").strip()
+    if not value:
+        return ""
+    if len(value) <= 60 and _NO_TEXT_HINT.search(value) and not any(
+        ch in value for ch in "：:\n"
+    ):
+        return ""
+    return value
+
+
+# --------------------------------------------------------------------------- #
 # PDF
 # --------------------------------------------------------------------------- #
 
@@ -204,7 +233,7 @@ def _ocr_pdf(path: str) -> List[str]:
                 results.append("")
                 continue
             text = ocr_image(image_bytes)
-            results.append(text or "")
+            results.append(_ocr_text_or_empty(text))
         if not any(text.strip() for text in results):
             raise BizError(
                 ErrorCode.PDF_INVALID,
@@ -381,14 +410,15 @@ def _normalize_image(path: str) -> bytes:
 def _image_pages(path: str) -> List[str]:
     """识别单张图片：提取文字 + 理解图表语义，返回单元素列表（一张图 = 一「图」）。"""
     png_bytes = _normalize_image(path)
-    text = ocr_image(png_bytes, describe_visual=True)
-    if not text or not text.strip():
+    # 先归一化「无文字」占位回复再判空，避免空白图被当作有效内容
+    text = _ocr_text_or_empty(ocr_image(png_bytes, describe_visual=True))
+    if not text:
         raise BizError(
             ErrorCode.PDF_INVALID,
             "未能从图片中识别出文字，请确认图片清晰、光照正常",
             422,
         )
-    return [_clean_ocr_output(text.strip())]
+    return [_clean_ocr_output(text)]
 
 
 # 模型按「文字内容 / 图示说明」分段输出时留下的标记，需要清理，

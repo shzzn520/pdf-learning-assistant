@@ -161,181 +161,198 @@ function goStudyTools() {
 function goSocial() {
   uni.navigateTo({ url: '/pages/social/index' })
 }
+function goSaved(tab: 'favorites' | 'search' = 'search') {
+  uni.navigateTo({ url: `/pages/knowledge/saved?tab=${tab}` })
+}
+// 「已上传文档」应进入课程详情查看文档，而不是跳到知识点收藏页
+function goDocuments() {
+  const course = courses.value.find((item) => (item.document_count || 0) > 0)
+  if (course) goCourse(course.id)
+  else uni.showToast({ title: '还没有文档，先上传一份资料', icon: 'none' })
+}
 </script>
 
 <template>
   <view class="page stack">
-    <!-- 问候 -->
+    <!-- 问候 + 快捷知识检索 -->
     <FadeIn :trigger="pageTick">
-    <view class="greet row between">
-      <view class="flex-1">
-        <view class="greet-hi">{{ greeting }}，{{ user.nickname || '同学' }}</view>
-        <view class="greet-sub">
-          累计 {{ stats.total_answered }} 次练习 · 正确率 {{ Math.round((stats.correct_rate || 0) * 100) }}%
+      <view class="greet row between">
+        <view class="flex-1">
+          <view class="greet-hi">{{ greeting }}，{{ user.nickname || '同学' }}</view>
+          <view class="greet-sub">
+            累计 {{ stats.total_answered }} 次练习 · 正确率 {{ Math.round((stats.correct_rate || 0) * 100) }}%
+          </view>
         </view>
+        <view class="avatar greet-avatar">{{ user.initial }}</view>
       </view>
-      <view class="avatar">{{ user.initial }}</view>
-    </view>
+      <view class="home-search" @tap="goSaved('search')">
+        <wd-icon name="search" size="28rpx" color="#9ca3af" />
+        <text class="home-search-ph">搜索课程知识点、摘要或收藏考点…</text>
+      </view>
     </FadeIn>
 
     <!-- 今日复习 + 打卡 -->
     <FadeIn :trigger="pageTick" :delay="130">
-    <view class="hero-card">
-      <view class="hero-top row between">
-        <view>
-          <view class="hero-label">今日待复习</view>
-          <view class="hero-num">
-            <CountUp :to="stats.today_review_count" :duration="2" :trigger="pageTick" />
-            <text class="hero-unit">项</text>
-          </view>
-        </view>
-        <view class="hero-right">
+      <view class="hero-card">
+        <view class="hero-top row between">
+          <text class="hero-label">今日待复习</text>
           <view v-if="stats.overdue_count" class="hero-overdue" @tap="goReview">
             逾期 {{ stats.overdue_count }} 项
           </view>
-          <view class="hero-streak">
-            <text>连续打卡</text>
-            <FlipNumber
-              :value="stats.streak_days"
-              :trigger="pageTick"
-              variant="plain"
-              :gap="2"
-              :stagger="70"
-            />
-            <text>天</text>
+        </view>
+
+        <view class="hero-num">
+          <CountUp :to="stats.today_review_count" :duration="2" :trigger="pageTick" />
+          <text class="hero-unit">项</text>
+        </view>
+
+        <view class="hero-meta">
+          <view class="hero-meta-item">
+            <text class="hero-meta-label">连续打卡</text>
+            <view class="hero-meta-val">
+              <FlipNumber
+                :value="stats.streak_days"
+                :trigger="pageTick"
+                variant="plain"
+                :gap="2"
+                :stagger="70"
+              />
+              <text class="hero-meta-unit">天</text>
+            </view>
           </view>
-          <view class="hero-points">
+          <view class="hero-meta-divider" />
+          <view class="hero-meta-item">
             <PointsBadge :value="stats.points" :delta="pointsDelta" :trigger="pointsTick" variant="dark" />
           </view>
         </view>
-      </view>
 
-      <view class="hero-actions">
-        <TapRipple
-          v-if="!stats.checked_in_today"
-          class="hero-spark"
-          radius="999rpx"
-          color="rgba(15, 118, 110, 0.26)"
-          :disabled="checking"
-        >
-          <view class="hero-btn hero-btn-light" @tap="doCheckin">
-            <wd-icon name="calendar" size="28rpx" color="#0f766e" />
-            <text>今日打卡</text>
-            <view class="sheen" />
+        <view class="hero-actions">
+          <TapRipple
+            v-if="!stats.checked_in_today"
+            class="hero-spark"
+            radius="999rpx"
+            color="rgba(79, 70, 229, 0.26)"
+            :disabled="checking"
+          >
+            <view class="hero-btn hero-btn-light" @tap="doCheckin">
+              <wd-icon name="calendar" size="28rpx" color="#4f46e5" />
+              <text>今日打卡</text>
+              <view class="sheen" />
+            </view>
+          </TapRipple>
+          <view v-else class="hero-btn hero-btn-done">
+            <wd-icon name="check-circle-filled" size="30rpx" color="#4f46e5" />
+            <text>今日已打卡</text>
           </view>
-        </TapRipple>
-        <view v-else class="hero-btn hero-btn-done">
-          <wd-icon name="check-circle-filled" size="30rpx" color="#0f766e" />
-          <text>今日已打卡</text>
+          <view class="hero-btn hero-btn-ghost" @tap="goReview">去复习</view>
         </view>
-        <view class="hero-btn hero-btn-ghost" @tap="goReview">去复习</view>
       </view>
-    </view>
     </FadeIn>
 
     <!-- 数据概览 -->
     <FadeIn :trigger="pageTick" :delay="260">
-    <view class="grid-2">
-      <view class="stat-card is-accent">
-        <view class="stat-head">
-          <text class="stat-label">今日答题</text>
-          <wd-icon name="list" size="28rpx" color="#ea580c" />
+      <view class="grid-2">
+        <view class="stat-card is-accent">
+          <view class="stat-head">
+            <text class="stat-label">今日答题</text>
+            <view class="stat-icon is-accent"><wd-icon name="list" size="26rpx" color="#7c3aed" /></view>
+          </view>
+          <text class="stat-num">{{ stats.answered_today }}</text>
         </view>
-        <text class="stat-num">{{ stats.answered_today }}</text>
+        <view class="stat-card is-success">
+          <view class="stat-head">
+            <text class="stat-label">总正确率</text>
+            <view class="stat-icon is-success"><wd-icon name="check-circle" size="26rpx" color="#047857" /></view>
+          </view>
+          <text class="stat-num">{{ accuracyPct }}<text class="stat-unit">%</text></text>
+          <view class="stat-track">
+            <view class="stat-track-fill" :style="{ width: accuracyPct + '%' }" />
+          </view>
+        </view>
+        <view class="stat-card">
+          <view class="stat-head">
+            <text class="stat-label">累计学习天数</text>
+            <view class="stat-icon"><wd-icon name="calendar" size="26rpx" color="#4f46e5" /></view>
+          </view>
+          <text class="stat-num">{{ stats.study_days }}</text>
+        </view>
+        <view class="stat-card" @tap="goDocuments">
+          <view class="stat-head">
+            <text class="stat-label">已上传文档</text>
+            <view class="stat-icon"><wd-icon name="file" size="26rpx" color="#4f46e5" /></view>
+          </view>
+          <text class="stat-num">{{ totalDocuments }}</text>
+        </view>
       </view>
-      <view class="stat-card is-success">
-        <view class="stat-head">
-          <text class="stat-label">总正确率</text>
-          <wd-icon name="check-circle" size="28rpx" color="#059669" />
-        </view>
-        <text class="stat-num">{{ accuracyPct }}<text class="stat-unit">%</text></text>
-        <view class="stat-track">
-          <view class="stat-track-fill" :style="{ width: accuracyPct + '%' }" />
-        </view>
-      </view>
-      <view class="stat-card">
-        <view class="stat-head">
-          <text class="stat-label">累计学习天数</text>
-          <wd-icon name="calendar" size="28rpx" color="#0f766e" />
-        </view>
-        <text class="stat-num">{{ stats.study_days }}</text>
-      </view>
-      <view class="stat-card" hover-class="none" @tap="goMistakes">
-        <view class="stat-head">
-          <text class="stat-label">已上传文档</text>
-          <wd-icon name="file" size="28rpx" color="#0f766e" />
-        </view>
-        <text class="stat-num">{{ totalDocuments }}</text>
-      </view>
-    </view>
     </FadeIn>
 
+    <!-- 快捷入口：合并为一张卡的两行，减少零散块面 -->
     <FadeIn :trigger="pageTick" :delay="320">
-    <view class="tools-entry" @tap="goStudyTools">
-      <view class="tools-entry-icon"><wd-icon name="edit" size="38rpx" color="#0f766e" /></view>
-      <view class="tools-entry-main">
-        <view class="tools-entry-title">学习工具箱</view>
-        <view class="tools-entry-copy">记忆卡片 · 模拟考 · 专注计时等 6 项工具</view>
+      <view class="card card-flat">
+        <view class="list-item" hover-class="list-item-hover" @tap="goStudyTools">
+          <view class="icon-box"><wd-icon name="edit" size="34rpx" color="#4f46e5" /></view>
+          <view class="li-main">
+            <view class="entry-title">学习工具箱</view>
+            <view class="entry-copy">记忆卡片 · 思维导图 · 学情报告等 8 项工具</view>
+          </view>
+          <wd-icon name="chevron-right" size="30rpx" color="#9ca3af" />
+        </view>
+        <view class="list-item" hover-class="list-item-hover" @tap="goSocial">
+          <view class="icon-box icon-box-accent"><wd-icon name="user" size="34rpx" color="#7c3aed" /></view>
+          <view class="li-main">
+            <view class="entry-title">好友与排行榜</view>
+            <view class="entry-copy">打卡得积分，和好友一起比一比</view>
+          </view>
+          <wd-icon name="chevron-right" size="30rpx" color="#9ca3af" />
+        </view>
       </view>
-      <text class="tools-entry-arrow">›</text>
-    </view>
-    </FadeIn>
-
-    <FadeIn :trigger="pageTick" :delay="350">
-    <view class="tools-entry" @tap="goSocial">
-      <view class="tools-entry-icon"><wd-icon name="user" size="38rpx" color="#0f766e" /></view>
-      <view class="tools-entry-main">
-        <view class="tools-entry-title">好友与排行榜</view>
-        <view class="tools-entry-copy">打卡得积分，和好友一起比一比</view>
-      </view>
-      <text class="tools-entry-arrow">›</text>
-    </view>
     </FadeIn>
 
     <!-- 课程 -->
     <FadeIn :trigger="pageTick" :delay="380">
-    <view class="section-head">
-      <text class="section-title">我的课程</text>
-      <text class="section-action" @tap="openCreate">+ 新建课程</text>
-    </view>
+      <view class="section-head">
+        <text class="section-title">我的课程</text>
+        <text class="section-action" @tap="openCreate">+ 新建课程</text>
+      </view>
     </FadeIn>
 
     <FadeIn v-if="loading && !courses.length" :trigger="pageTick" :delay="480">
-    <view class="card skeleton-list">
-      <view class="skeleton-row" v-for="n in 3" :key="n" />
-    </view>
+      <view class="card skeleton-list">
+        <view class="skeleton-row" v-for="n in 3" :key="n" />
+      </view>
     </FadeIn>
 
     <FadeIn v-else-if="!courses.length" :trigger="pageTick" :delay="480">
-    <view class="card empty">
-      <wd-icon name="books" size="72rpx" color="#c3d2d1" />
-      <text>还没有课程，先建一门课再上传文档吧</text>
-      <TapRipple>
-        <view class="btn btn-primary btn-sm" @tap="openCreate">新建第一门课程</view>
-      </TapRipple>
-    </view>
+      <view class="card empty">
+        <wd-icon name="books" size="72rpx" color="#dfe3ee" />
+        <text class="empty-title">还没有课程</text>
+        <text>先建一门课，再上传资料自动生成知识点</text>
+        <TapRipple>
+          <view class="btn btn-primary btn-sm" @tap="openCreate">新建第一门课程</view>
+        </TapRipple>
+      </view>
     </FadeIn>
 
     <FadeIn v-else :trigger="pageTick" :delay="480">
-    <view class="card course-list">
-      <view
-        v-for="item in courses"
-        :key="item.id"
-        class="list-item"
-        hover-class="list-item-hover"
-        @tap="goCourse(item.id)"
-      >
-        <view class="icon-box"><wd-icon name="books" size="34rpx" color="#0f766e" /></view>
-        <view class="li-main">
-          <view class="course-name ellipsis">{{ item.name }}</view>
-          <view class="course-meta ellipsis">
-            {{ item.document_count || 0 }} 个文档 · {{ item.description || '暂无简介' }}
+      <view class="card card-flat course-list">
+        <view
+          v-for="item in courses"
+          :key="item.id"
+          class="list-item"
+          hover-class="list-item-hover"
+          @tap="goCourse(item.id)"
+        >
+          <view class="icon-box"><wd-icon name="books" size="34rpx" color="#4f46e5" /></view>
+          <view class="li-main">
+            <view class="course-name ellipsis">{{ item.name }}</view>
+            <view class="course-meta ellipsis">
+              {{ item.document_count || 0 }} 个文档 · {{ item.description || '暂无简介' }}
+            </view>
           </view>
+          <text class="course-time">{{ fromNow(item.updated_at) }}</text>
+          <wd-icon name="chevron-right" size="30rpx" color="#9ca3af" />
         </view>
-        <text class="course-time">{{ fromNow(item.updated_at) }}</text>
-        <wd-icon name="chevron-right" size="30rpx" color="#b6c4c3" />
       </view>
-    </view>
     </FadeIn>
 
     <!-- 新建课程弹层 -->
@@ -345,7 +362,7 @@ function goSocial() {
           <view class="sheet-title">新建课程</view>
           <view class="label">课程名称</view>
           <input v-model="form.name" class="field" maxlength="30" placeholder="如：数据结构与算法" placeholder-class="field-ph" />
-          <view class="label mt">课程简介（可选）</view>
+          <view class="label mt-3">课程简介（可选）</view>
           <textarea
             v-model="form.description"
             class="field textarea"
@@ -366,106 +383,150 @@ function goSocial() {
 </template>
 
 <style scoped lang="scss">
+/* ---------- 问候 ---------- */
 .greet {
-  padding: 8rpx 4rpx 0;
+  padding: $sp-1 4rpx 0;
 }
 .greet-hi {
-  font-size: 40rpx;
+  font-size: $fs-h1;
   font-weight: 700;
   color: $text-main;
   letter-spacing: -0.5rpx;
+  line-height: 1.25;
 }
 .greet-sub {
-  margin-top: 8rpx;
-  font-size: 24rpx;
+  margin-top: $sp-1;
+  font-size: $fs-small;
   color: $text-muted;
 }
-.avatar {
+.greet-avatar {
   width: 92rpx;
   height: 92rpx;
-  border-radius: 999rpx;
-  background: $primary;
-  color: #fff;
-  font-size: 36rpx;
-  font-weight: 700;
+  font-size: $fs-h2;
+  /* 外圈留白：让头像从背景中分离出来，不与主卡片抢注意力 */
+  box-shadow: 0 0 0 6rpx $bg-card, 0 6rpx 16rpx rgba(79, 70, 229, 0.24);
+}
+.home-search {
+  margin-top: $sp-3;
+  height: 76rpx;
+  padding: 0 $sp-3;
+  border-radius: $radius-lg;
+  background: $bg-card;
+  border: 1rpx solid $border-light;
+  box-shadow: $shadow-card;
   display: flex;
   align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
+  gap: 12rpx;
+}
+.home-search:active {
+  background: $bg-muted;
+}
+.home-search-ph {
+  font-size: $fs-small;
+  color: $text-muted;
 }
 
-/* 主卡片 */
+/* ---------- 主卡片 ---------- */
 .hero-card {
   position: relative;
   overflow: hidden;
-  background: linear-gradient(135deg, #0f766e 0%, #115e59 100%);
+  background: linear-gradient(135deg, #4f46e5 0%, #3730a3 100%);
   border-radius: $radius-lg;
-  padding: 36rpx 32rpx 32rpx;
-  color: #fff;
-  box-shadow: 0 12rpx 28rpx rgba(15, 118, 110, 0.22);
+  padding: $sp-4 $sp-4 $sp-4;
+  color: $text-inverse;
+  box-shadow: 0 16rpx 40rpx rgba(79, 70, 229, 0.28);
 }
 /* 右上角柔光：静态装饰，不用无限动画（规范：循环动画只用于加载指示器） */
 .hero-card::after {
   content: '';
   position: absolute;
-  right: -70rpx;
-  top: -90rpx;
-  width: 300rpx;
-  height: 300rpx;
+  right: -80rpx;
+  top: -100rpx;
+  width: 320rpx;
+  height: 320rpx;
   border-radius: 999rpx;
-  background: radial-gradient(circle, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0) 68%);
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.18) 0%, rgba(255, 255, 255, 0) 68%);
   pointer-events: none;
 }
 .hero-card > view {
   position: relative;
   z-index: 1;
 }
+.hero-top {
+  min-height: 40rpx;
+}
 .hero-label {
-  font-size: 24rpx;
-  color: rgba(255, 255, 255, 0.78);
+  font-size: $fs-small;
+  color: rgba(255, 255, 255, 0.82);
+  letter-spacing: 0.5rpx;
+}
+.hero-overdue {
+  padding: 6rpx $sp-2;
+  border-radius: $radius-pill;
+  background: rgba(251, 191, 36, 0.22);
+  color: #fde68a;
+  font-size: $fs-caption;
+  font-weight: 600;
 }
 .hero-num {
-  margin-top: 6rpx;
-  font-size: 72rpx;
+  margin-top: $sp-1;
+  font-size: $fs-hero;
   font-weight: 700;
   line-height: 1.05;
   letter-spacing: -1rpx;
   display: flex;
   align-items: baseline;
-  gap: 8rpx;
+  gap: $sp-1;
+  font-variant-numeric: tabular-nums;
 }
 .hero-unit {
-  font-size: 26rpx;
+  font-size: $fs-body-sm;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.82);
+}
+
+/* 连续打卡与积分：并排一行，用竖线分隔，比原来的右列堆叠更易扫读 */
+.hero-meta {
+  display: flex;
+  align-items: center;
+  gap: $sp-3;
+  margin-top: $sp-3;
+  padding-top: $sp-3;
+  border-top: 1rpx solid rgba(255, 255, 255, 0.16);
+}
+.hero-meta-item {
+  display: flex;
+  align-items: center;
+  gap: $sp-1;
+}
+.hero-meta-divider {
+  width: 1rpx;
+  height: 32rpx;
+  background: rgba(255, 255, 255, 0.2);
+}
+.hero-meta-label {
+  font-size: $fs-caption;
+  color: rgba(255, 255, 255, 0.75);
+}
+.hero-meta-val {
+  display: flex;
+  align-items: baseline;
+  gap: 4rpx;
+  font-size: $fs-title;
+  font-weight: 700;
+  color: $text-inverse;
+  font-variant-numeric: tabular-nums;
+}
+.hero-meta-unit {
+  font-size: $fs-caption;
   font-weight: 500;
   color: rgba(255, 255, 255, 0.8);
 }
-.hero-right {
-  text-align: right;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 10rpx;
-}
-.hero-overdue {
-  padding: 6rpx 18rpx;
-  border-radius: 999rpx;
-  background: rgba(251, 191, 36, 0.22);
-  color: #fde68a;
-  font-size: 22rpx;
-  font-weight: 600;
-}
-.hero-points { margin-top: 2rpx; }
-.hero-streak {
-  display: flex;
-  align-items: baseline;
-  gap: 6rpx;
-  font-size: 22rpx;
-  color: rgba(255, 255, 255, 0.75);
-}
+
 .hero-actions {
   display: flex;
-  gap: 16rpx;
-  margin-top: 32rpx;
+  gap: $sp-2;
+  margin-top: $sp-4;
 }
 /* 打卡按钮外层：让按钮撑满剩余宽度，火花以按钮中心为原点 */
 .hero-spark {
@@ -475,11 +536,11 @@ function goSocial() {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8rpx;
-  height: 76rpx;
-  padding: 0 40rpx;
-  border-radius: 999rpx;
-  font-size: 27rpx;
+  gap: $sp-1;
+  height: 80rpx;
+  padding: 0 $sp-5;
+  border-radius: $radius-pill;
+  font-size: $fs-body-sm;
   font-weight: 600;
   transition: transform $dur-instant $ease-out, opacity $dur-instant ease;
 }
@@ -513,78 +574,78 @@ function goSocial() {
   100% { left: 120%; }
 }
 .hero-btn-done {
-  background: rgba(255, 255, 255, 0.92);
+  background: rgba(255, 255, 255, 0.94);
   color: $primary;
+  flex: 1;
 }
 .hero-btn-ghost {
   background: rgba(255, 255, 255, 0.16);
-  color: #fff;
-  border: 2rpx solid rgba(255, 255, 255, 0.3);
+  color: $text-inverse;
+  border: 2rpx solid rgba(255, 255, 255, 0.32);
 }
 
-.tools-entry {
-  display: flex;
-  align-items: center;
-  gap: 18rpx;
-  padding: 22rpx 24rpx;
-  border: 1rpx solid #99f6e4;
-  border-radius: $radius-lg;
-  background: #ecfdf5;
-}
-.tools-entry-icon {
-  width: 68rpx;
-  height: 68rpx;
+/* ---------- 统计卡图标 ---------- */
+.stat-icon {
   display: flex;
   align-items: center;
   justify-content: center;
+  width: 48rpx;
+  height: 48rpx;
+  border-radius: 14rpx;
+  background: $primary-lighter;
   flex-shrink: 0;
-  border-radius: 20rpx;
-  background: #ccfbf1;
 }
-.tools-entry-main { flex: 1; min-width: 0; }
-.tools-entry-title { color: #134e4a; font-size: 27rpx; font-weight: 700; }
-.tools-entry-copy { margin-top: 5rpx; color: #475569; font-size: 21rpx; line-height: 1.4; }
-.tools-entry-arrow { color: $primary; font-size: 42rpx; line-height: 1; }
-
+.stat-icon.is-accent { background: $accent-light; }
+.stat-icon.is-success { background: $success-light; }
 .stat-unit {
-  font-size: 28rpx;
+  font-size: $fs-title;
   font-weight: 600;
   margin-left: 2rpx;
 }
 
-/* 课程列表 */
+/* ---------- 快捷入口 ---------- */
+.entry-title {
+  font-size: $fs-body;
+  font-weight: 600;
+  color: $text-main;
+}
+.entry-copy {
+  margin-top: 4rpx;
+  font-size: $fs-caption;
+  color: $text-muted;
+  line-height: 1.45;
+}
+
+/* ---------- 课程列表 ---------- */
 .course-list {
-  padding: 4rpx 28rpx;
+  padding: $sp-1 $sp-4;
 }
 .course-name {
-  font-size: 30rpx;
+  font-size: $fs-title;
   font-weight: 600;
   color: $text-main;
 }
 .course-meta {
   margin-top: 6rpx;
-  font-size: 23rpx;
+  font-size: $fs-caption;
   color: $text-muted;
 }
 .course-time {
-  font-size: 21rpx;
-  color: #b6c4c3;
+  font-size: $fs-caption;
+  color: $text-faint;
   flex-shrink: 0;
 }
-.list-item-hover {
-  background: $primary-lighter;
-}
 
-/* 骨架屏 */
+/* ---------- 骨架屏 ---------- */
 .skeleton-list {
   display: flex;
   flex-direction: column;
-  gap: 20rpx;
+  gap: $sp-3;
 }
 .skeleton-row {
   height: 72rpx;
-  border-radius: 12rpx;
-  background: linear-gradient(90deg, #eef4f3 25%, $primary-lighter 37%, #eef4f3 63%);
+  border-radius: $radius-sm;
+  background: linear-gradient(90deg, $bg-muted 25%, $primary-lighter 37%, $bg-muted 63%);
   background-size: 400% 100%;
   animation: skeleton 1.2s ease infinite;
 }
@@ -593,87 +654,17 @@ function goSocial() {
   100% { background-position: 0 50%; }
 }
 
-/* 弹层 */
-.mask {
-  position: fixed;
-  inset: 0;
-  background: rgba(19, 78, 74, 0.45);
-  display: flex;
-  align-items: flex-end;
-  z-index: 99;
-  animation: mask-in 220ms $ease-out both;
-}
-.sheet {
-  width: 100%;
-  background: $bg-card;
-  border-radius: $radius-lg $radius-lg 0 0;
-  padding: 32rpx 32rpx calc(32rpx + env(safe-area-inset-bottom));
-  box-sizing: border-box;
-  animation: sheet-up 340ms $ease-out both;
-}
-@keyframes mask-in {
-  0% { opacity: 0; }
-  100% { opacity: 1; }
-}
-@keyframes sheet-up {
-  0% { transform: translateY(100%); }
-  100% { transform: translateY(0); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .mask, .sheet {
-    animation: none !important;
-    opacity: 1 !important;
-    transform: none !important;
-  }
-}
+/* ---------- 弹层 ---------- */
 .sheet-title {
-  font-size: 34rpx;
+  font-size: $fs-h2;
   font-weight: 700;
   color: $text-main;
-  margin-bottom: 24rpx;
+  margin-bottom: $sp-3;
 }
 .sheet-actions {
   display: flex;
-  gap: 16rpx;
-  margin-top: 32rpx;
-}
-.label {
-  font-size: 26rpx;
-  font-weight: 600;
-  color: $text-secondary;
-  margin-bottom: 12rpx;
-}
-.label.mt {
-  margin-top: 24rpx;
-}
-.field {
-  width: 100%;
-  height: 92rpx;
-  padding: 0 24rpx;
-  border-radius: $radius-md;
-  background: $primary-lighter;
-  border: 2rpx solid $border;
-  font-size: 28rpx;
-  color: $text-main;
-  box-sizing: border-box;
-}
-.field.textarea {
-  height: 160rpx;
-  padding: 20rpx 24rpx;
-  line-height: 1.5;
-}
-.field-ph {
-  color: $text-muted;
-}
-.empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 20rpx;
-  padding: 72rpx 24rpx;
-  color: $text-muted;
-  font-size: 26rpx;
-  text-align: center;
+  gap: $sp-2;
+  margin-top: $sp-4;
 }
 
 /* 减动效：关闭光泽扫过与骨架屏脉动，避免前庭敏感用户不适 */

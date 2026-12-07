@@ -47,6 +47,14 @@ def explain_mistake(question_id: int):
     return ok(review_service.explain_mistake(question_id, user.id))
 
 
+@bp.post("/mistakes/<int:question_id>/variant")
+@login_required
+def variant_mistake(question_id: int):
+    """POST /mistakes/{question_id}/variant  错题举一反三变式题"""
+    user = current_user()
+    return ok(review_service.generate_variant(question_id, user.id))
+
+
 @bp.delete("/mistakes/<int:record_id>")
 @login_required
 def remove_mistake(record_id: int):

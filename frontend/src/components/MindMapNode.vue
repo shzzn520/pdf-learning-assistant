@@ -9,7 +9,7 @@ const expanded = ref(depth < 2)   // 默认展开课程与文档层，章节层�
 
 // 图标统一用项目已验证可用的 wot-design-uni 名称，避免小程序端图标缺失
 const TYPE_META: Record<string, { icon: string; color: string }> = {
-  course: { icon: 'share', color: '#0f766e' },
+  course: { icon: 'share', color: '#4f46e5' },
   document: { icon: 'file', color: '#2563eb' },
   section: { icon: 'file', color: '#b45309' },
   knowledge: { icon: 'edit', color: '#7c3aed' }

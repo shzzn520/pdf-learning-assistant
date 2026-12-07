@@ -246,7 +246,7 @@ function restart(): void {
     <template v-else-if="mode === 'exam' && exam">
       <view class="exam-toolbar">
         <view class="timer" :class="{ urgent: secondsLeft <= 60 }">
-          <wd-icon name="clock" size="30rpx" :color="secondsLeft <= 60 ? '#dc2626' : '#0f766e'" />
+          <wd-icon name="clock" size="30rpx" :color="secondsLeft <= 60 ? '#dc2626' : '#4f46e5'" />
           <text>{{ timeText }}</text>
         </view>
         <text class="answered">{{ answeredCount }} / {{ exam.total_count }} 已作答</text>

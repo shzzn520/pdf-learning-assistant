@@ -1,8 +1,10 @@
 """知识点服务：列表、收藏、提问。"""
 
+from sqlalchemy import or_
+
 from ..errors import BizError, ErrorCode
 from ..extensions import db
-from ..models import Favorite, KnowledgePoint
+from ..models import Course, Document, Favorite, KnowledgePoint
 from . import ai_service
 from .document_service import get_owned_document
 
@@ -49,3 +51,65 @@ def ask(kp_id: int, user_id: int, question: str) -> dict:
     kp = get_owned_knowledge(kp_id, user_id)
     answer, sources = ai_service.answer_question(kp, question)
     return {"answer": answer, "sources": sources}
+
+
+def _enrich_kp(kp: KnowledgePoint, doc: Document, course: Course, favorited: bool) -> dict:
+    """补充所属课程与文档元信息，方便跨课程列表跳转。"""
+    item = kp.to_dict(favorited=favorited)
+    item["course_id"] = course.id
+    item["course_name"] = course.name
+    item["document_name"] = doc.filename
+    item["file_format"] = doc.file_format or "pdf"
+    return item
+
+
+def list_favorites(user_id: int) -> list:
+    """列出当前用户收藏的全部知识点（按收藏时间倒序，排除已删除课程/文档）。"""
+    rows = db.session.execute(
+        db.select(KnowledgePoint, Document, Course)
+        .join(Favorite, Favorite.knowledge_point_id == KnowledgePoint.id)
+        .join(Document, KnowledgePoint.document_id == Document.id)
+        .join(Course, Document.course_id == Course.id)
+        .where(
+            Favorite.user_id == user_id,
+            Course.user_id == user_id,
+            Course.deleted_at.is_(None),
+            Document.deleted_at.is_(None),
+        )
+        .order_by(Favorite.created_at.desc(), Favorite.id.desc())
+    ).all()
+    return [_enrich_kp(kp, doc, course, True) for kp, doc, course in rows]
+
+
+def search(user_id: int, query: str, limit: int = 30) -> list:
+    """跨课程检索知识点（匹配标题、摘要与正文，排除已删除资源）。"""
+    keyword = (query or "").strip()
+    if not keyword:
+        return []
+    safe_limit = max(1, min(int(limit or 30), 50))
+    # 转义 LIKE 通配符：用户输入 % / _ 不应变成「匹配全部」或「匹配单字符」
+    escaped = keyword.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    pattern = f"%{escaped}%"
+
+    favorites = set(db.session.execute(
+        db.select(Favorite.knowledge_point_id).where(Favorite.user_id == user_id)
+    ).scalars().all())
+
+    rows = db.session.execute(
+        db.select(KnowledgePoint, Document, Course)
+        .join(Document, KnowledgePoint.document_id == Document.id)
+        .join(Course, Document.course_id == Course.id)
+        .where(
+            Course.user_id == user_id,
+            Course.deleted_at.is_(None),
+            Document.deleted_at.is_(None),
+            or_(
+                KnowledgePoint.title.ilike(pattern, escape="\\"),
+                KnowledgePoint.summary.ilike(pattern, escape="\\"),
+                KnowledgePoint.content.ilike(pattern, escape="\\"),
+            ),
+        )
+        .order_by(KnowledgePoint.id.desc())
+        .limit(safe_limit)
+    ).all()
+    return [_enrich_kp(kp, doc, course, kp.id in favorites) for kp, doc, course in rows]

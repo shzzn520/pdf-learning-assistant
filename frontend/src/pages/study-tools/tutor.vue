@@ -143,7 +143,7 @@ async function send(): Promise<void> {
 .topic-label { color: $text-muted; font-size: 20rpx; }
 .topic-title { color: $text-main; font-size: 27rpx; font-weight: 600; }
 .conversation { height: 58vh; padding: 8rpx 0; box-sizing: border-box; }
-.coach-opening { max-width: 88%; padding: 22rpx; border-radius: 22rpx; background: #e6fffa; color: #134e4a; font-size: 24rpx; line-height: 1.65; }
+.coach-opening { max-width: 88%; padding: 22rpx; border-radius: 22rpx; background: #eef2ff; color: #1e1b4b; font-size: 24rpx; line-height: 1.65; }
 .message-row { display: flex; flex-direction: column; align-items: flex-start; margin: 22rpx 0; }
 .message-row.from-user { align-items: flex-end; }
 .speaker { margin: 0 10rpx 6rpx; color: $text-muted; font-size: 19rpx; }

@@ -86,7 +86,7 @@ function statusText(status) {
 const FORMAT_META: Record<string, { label: string; icon: string; unit: string; color: string }> = {
   pdf: { label: 'PDF', icon: 'file-pdf', unit: '页', color: '#dc2626' },
   docx: { label: 'Word', icon: 'file-word', unit: '节', color: '#2563eb' },
-  md: { label: 'Markdown', icon: 'file', unit: '节', color: '#0f766e' },
+  md: { label: 'Markdown', icon: 'file', unit: '节', color: '#4f46e5' },
   image: { label: '图片', icon: 'image', unit: '图', color: '#7c3aed' },
   text: { label: '文本', icon: 'file-paste', unit: '段', color: '#0891b2' }
 }
@@ -95,7 +95,7 @@ const FORMAT_META: Record<string, { label: string; icon: string; unit: string; c
 const SUPPORTED_FORMATS = [
   { ext: 'pdf', label: 'PDF', icon: 'file-pdf', color: '#dc2626' },
   { ext: 'docx', label: 'Word', icon: 'file-word', color: '#2563eb' },
-  { ext: 'md', label: 'Markdown', icon: 'file', color: '#0f766e' },
+  { ext: 'md', label: 'Markdown', icon: 'file', color: '#4f46e5' },
   { ext: 'image', label: '图片', icon: 'image', color: '#7c3aed' }
 ]
 
@@ -389,33 +389,49 @@ function removeCourse() {
               <text class="head-badge-label">文档</text>
             </view>
           </view>
+
           <view class="head-meta">
-            <text>已解析 {{ parsedCount }} 个</text>
+            <view class="head-meta-item">
+              <wd-icon name="check-circle" size="24rpx" color="#047857" />
+              <text>已解析 {{ parsedCount }} 个</text>
+            </view>
             <text class="dot">·</text>
-            <text>更新于 {{ fromNow(course.updated_at) }}</text>
+            <view class="head-meta-item">
+              <wd-icon name="clock" size="24rpx" color="#9ca3af" />
+              <text>更新于 {{ fromNow(course.updated_at) }}</text>
+            </view>
           </view>
+
+          <!-- 主操作独占一行，次要操作并列：触控目标更充足，层级更清晰 -->
+          <button class="btn btn-primary btn-block head-btn" :disabled="uploading" @tap="pickDocument">
+            <wd-icon name="cloud-upload" size="30rpx" color="#ffffff" />
+            <text>上传文档</text>
+          </button>
           <view class="head-actions">
-            <button class="btn btn-primary flex-1" :disabled="uploading" @tap="pickDocument">
-              <wd-icon name="cloud-upload" size="30rpx" color="#ffffff" />
-              <text class="ml">上传文档</text>
+            <button class="btn btn-secondary flex-1" :disabled="uploading" @tap="openTextPanel">
+              <wd-icon name="file-paste" size="28rpx" color="#4f46e5" />
+              <text>粘贴文本</text>
             </button>
-            <button class="btn btn-ghost btn-width" :disabled="uploading" @tap="openTextPanel">
-              <wd-icon name="file-paste" size="30rpx" color="#0f766e" />
-              <text class="ml">粘贴文本</text>
+            <button class="btn btn-danger flex-1" @tap="removeCourse">
+              <wd-icon name="delete" size="28rpx" color="#dc2626" />
+              <text>删除课程</text>
             </button>
-            <button class="btn btn-danger btn-width" @tap="removeCourse">删除课程</button>
           </view>
-          <view class="hint">支持 PDF / Word / Markdown / 纯文本 / 图片；图片会自动识别文字与图表</view>
+
+          <view class="hint">
+            <wd-icon name="info-circle" size="22rpx" color="#9ca3af" />
+            <text>支持 PDF / Word / Markdown / 纯文本 / 图片；图片会自动识别文字与图表</text>
+          </view>
         </view>
       </FadeIn>
 
       <!-- 粘贴文本输入面板 -->
       <view v-if="textPanelOpen" class="mask" @tap="closeTextPanel">
-        <view class="sheet" @tap.stop>
+        <view class="sheet sheet-text" @tap.stop>
           <view class="sheet-head">
             <text class="sheet-title">粘贴文本</text>
             <view class="sheet-close" @tap="closeTextPanel">
-              <wd-icon name="close" size="34rpx" color="#64748b" />
+              <wd-icon name="close" size="34rpx" color="#6b7280" />
             </view>
           </view>
           <textarea
@@ -426,8 +442,8 @@ function removeCourse() {
             auto-height
           />
           <view class="sheet-foot">
-            <text class="t-caption t-muted">{{ textContent.length }} 字</text>
-            <view class="row">
+            <text class="t-caption t-muted t-num">{{ textContent.length }} 字</text>
+            <view class="row gap-2">
               <button class="btn btn-ghost btn-sm" @tap="closeTextPanel">取消</button>
               <button class="btn btn-primary btn-sm" :disabled="uploading" @tap="submitTextContent">
                 解析
@@ -439,12 +455,13 @@ function removeCourse() {
 
       <view class="section-head">
         <text class="section-title">文档列表</text>
-        <text class="t-caption t-muted">{{ documents.length }} 个</text>
+        <text class="t-caption t-muted t-num">{{ documents.length }} 个</text>
       </view>
 
       <view v-if="!documents.length" class="card empty">
-        <wd-icon name="file-add" size="72rpx" color="#c3d2d1" />
-        <text>还没有文档，上传一份资料试试</text>
+        <wd-icon name="file-add" size="72rpx" color="#dfe3ee" />
+        <text class="empty-title">还没有文档</text>
+        <text>上传一份资料，系统会自动抽取知识点</text>
         <view class="fmt-tags">
           <view v-for="f in SUPPORTED_FORMATS" :key="f.ext" class="fmt-tag">
             <wd-icon :name="f.icon" size="26rpx" :color="f.color" />
@@ -455,17 +472,17 @@ function removeCourse() {
       </view>
 
       <view v-else class="stack">
-        <view v-for="doc in documents" :key="doc.id" class="card doc-card" @tap="goDocument(doc.id)">
+        <view v-for="doc in documents" :key="doc.id" class="card doc-card" hover-class="doc-card-hover" @tap="goDocument(doc.id)">
           <view class="row between">
             <view class="row flex-1 doc-title-row">
-              <wd-icon :name="formatMeta(doc).icon" size="34rpx" :color="formatMeta(doc).color" />
+              <view class="doc-icon"><wd-icon :name="formatMeta(doc).icon" size="32rpx" :color="formatMeta(doc).color" /></view>
               <text class="doc-name ellipsis">{{ doc.filename }}</text>
-              <text class="fmt-tag">{{ formatMeta(doc).label }}</text>
             </view>
             <view class="badge" :class="statusClass(doc.status)">{{ statusText(doc.status) }}</view>
           </view>
 
           <view class="doc-meta">
+            <text class="fmt-chip">{{ formatMeta(doc).label }}</text>
             <text>{{ doc.page_count || 0 }} {{ formatMeta(doc).unit }}</text>
             <text class="dot">·</text>
             <text>{{ fileSize(doc.file_size) }}</text>
@@ -474,13 +491,14 @@ function removeCourse() {
           </view>
 
           <view v-if="doc.status === 'failed' && doc.error_message" class="doc-error">
-            {{ doc.error_message }}
+            <wd-icon name="error-circle" size="24rpx" color="#dc2626" />
+            <text>{{ doc.error_message }}</text>
           </view>
 
           <view class="doc-foot row between">
-            <text class="doc-enter">{{ doc.status === 'parsed' ? '查看知识点 ›' : '查看详情 ›' }}</text>
+            <text class="doc-enter">{{ doc.status === 'parsed' ? '查看知识点' : '查看详情' }} ›</text>
             <view class="doc-delete" @tap.stop="removeDocument(doc)">
-              <wd-icon name="delete" size="28rpx" color="#dc2626" />
+              <wd-icon name="delete" size="26rpx" color="#dc2626" />
               <text>删除</text>
             </view>
           </view>
@@ -489,27 +507,29 @@ function removeCourse() {
     </template>
 
     <view v-else class="card empty">
-      <wd-icon name="error-circle" size="64rpx" color="#c3d2d1" />
-      <text>课程不存在或已删除</text>
+      <wd-icon name="error-circle" size="64rpx" color="#dfe3ee" />
+      <text class="empty-title">课程不存在或已删除</text>
       <button class="btn btn-ghost btn-sm" @tap="load">重新加载</button>
     </view>
   </view>
 </template>
 
 <style scoped lang="scss">
+/* ---------- 课程头卡 ---------- */
 .head-card {
-  padding: 32rpx 28rpx 24rpx;
+  padding: $sp-4 $sp-4 $sp-3;
 }
 .head-title {
-  font-size: 38rpx;
+  font-size: $fs-h1;
   font-weight: 700;
-  color: #134e4a;
+  color: $text-main;
   line-height: 1.3;
+  letter-spacing: -0.5rpx;
 }
 .head-desc {
-  margin-top: 8rpx;
-  font-size: 25rpx;
-  color: #64748b;
+  margin-top: $sp-1;
+  font-size: $fs-body-sm;
+  color: $text-muted;
   line-height: 1.55;
 }
 .head-badge {
@@ -517,66 +537,68 @@ function removeCourse() {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  width: 108rpx;
-  height: 108rpx;
-  border-radius: 20rpx;
-  background: #f0fdfa;
-  border: 1rpx solid #ccfbf1;
+  width: 112rpx;
+  height: 112rpx;
+  border-radius: $radius-lg;
+  background: $primary-lighter;
+  border: 1rpx solid $primary-light;
   flex-shrink: 0;
-  margin-left: 16rpx;
+  margin-left: $sp-2;
 }
 .head-badge-num {
-  font-size: 40rpx;
+  font-size: $fs-h1;
   font-weight: 700;
-  color: #0f766e;
+  color: $primary;
   line-height: 1;
+  font-variant-numeric: tabular-nums;
 }
 .head-badge-label {
   margin-top: 6rpx;
-  font-size: 20rpx;
-  color: #64748b;
+  font-size: $fs-caption;
+  color: $text-muted;
 }
 .head-meta {
-  margin-top: 20rpx;
-  font-size: 22rpx;
-  color: #94a3b8;
+  margin-top: $sp-3;
+  font-size: $fs-caption;
+  color: $text-muted;
   display: flex;
   align-items: center;
-  gap: 8rpx;
+  flex-wrap: wrap;
+  gap: $sp-1;
+}
+.head-meta-item {
+  display: flex;
+  align-items: center;
+  gap: 6rpx;
 }
 .dot {
-  color: #cbd5e1;
+  color: $border;
+}
+.head-btn {
+  margin-top: $sp-4;
 }
 .head-actions {
   display: flex;
-  gap: 16rpx;
-  margin-top: 26rpx;
+  gap: $sp-2;
+  margin-top: $sp-2;
 }
-.btn-width {
-  padding: 0 28rpx;
-  flex-shrink: 0;
+.hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 6rpx;
+  margin-top: $sp-3;
+  padding-top: $sp-3;
+  border-top: 1rpx solid $border-light;
+  font-size: $fs-caption;
+  color: $text-muted;
+  line-height: 1.5;
 }
 
-/* ---- 粘贴文本面板 ---- */
-.mask {
-  position: fixed;
-  left: 0;
-  right: 0;
-  top: 0;
-  bottom: 0;
-  background: rgba(15, 23, 42, 0.45);
-  z-index: 90;
-  display: flex;
-  align-items: flex-end;
-}
-.sheet {
-  width: 100%;
-  background: #ffffff;
-  border-radius: 28rpx 28rpx 0 0;
-  padding: 28rpx 28rpx calc(28rpx + env(safe-area-inset-bottom));
+/* ---------- 粘贴文本面板 ---------- */
+.sheet-text {
   display: flex;
   flex-direction: column;
-  gap: 20rpx;
+  gap: $sp-3;
   max-height: 82vh;
 }
 .sheet-head {
@@ -585,141 +607,143 @@ function removeCourse() {
   justify-content: space-between;
 }
 .sheet-title {
-  font-size: 32rpx;
+  font-size: $fs-h2;
   font-weight: 700;
-  color: #0f172a;
+  color: $text-main;
 }
 .sheet-close {
-  padding: 8rpx;
+  padding: $sp-1;
+  margin-right: -$sp-1;
 }
 .sheet-input {
   width: 100%;
   min-height: 320rpx;
   max-height: 46vh;
-  background: #f8fafc;
-  border: 1rpx solid #e2e8f0;
-  border-radius: 16rpx;
-  padding: 20rpx;
-  font-size: 27rpx;
+  background: $bg-page;
+  border: 2rpx solid $border;
+  border-radius: $radius-md;
+  padding: $sp-3;
+  font-size: $fs-body-sm;
   line-height: 1.6;
-  color: #1e293b;
+  color: $text-main;
   box-sizing: border-box;
 }
 .sheet-foot {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16rpx;
-}
-.ml {
-  margin-left: 10rpx;
-}
-.hint {
-  margin-top: 16rpx;
-  font-size: 21rpx;
-  color: #94a3b8;
-  line-height: 1.5;
+  gap: $sp-2;
 }
 
+/* ---------- 文档卡 ---------- */
 .doc-card {
-  padding: 24rpx 28rpx;
+  padding: $sp-3 $sp-4;
+  transition: transform $dur-instant $ease-out, box-shadow $dur-base $ease-out;
 }
+.doc-card:active { transform: scale(0.99); }
+.doc-card-hover { background: $primary-lighter; }
 .doc-title-row {
-  gap: 12rpx;
+  gap: $sp-2;
   min-width: 0;
-  padding-right: 16rpx;
+  padding-right: $sp-2;
 }
-.doc-name {
-  font-size: 29rpx;
-  font-weight: 600;
-  color: #134e4a;
-  max-width: 400rpx;
-}
-.fmt-tag {
-  flex-shrink: 0;
-  padding: 2rpx 10rpx;
-  border-radius: 8rpx;
-  background: #eef2f1;
-  color: #0f766e;
-  font-size: 19rpx;
-  font-weight: 600;
-  line-height: 1.5;
-}
-.doc-meta {
-  margin-top: 12rpx;
-  font-size: 22rpx;
-  color: #94a3b8;
+.doc-icon {
   display: flex;
   align-items: center;
-  gap: 8rpx;
+  justify-content: center;
+  width: 60rpx;
+  height: 60rpx;
+  border-radius: 16rpx;
+  background: $bg-muted;
+  flex-shrink: 0;
+}
+.doc-name {
+  font-size: $fs-title;
+  font-weight: 600;
+  color: $text-main;
+  max-width: 380rpx;
+}
+.doc-meta {
+  margin-top: $sp-2;
+  font-size: $fs-caption;
+  color: $text-muted;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6rpx;
+}
+.fmt-chip {
+  padding: 2rpx 12rpx;
+  border-radius: $radius-sm;
+  background: $primary-lighter;
+  color: $primary;
+  font-size: $fs-caption;
+  font-weight: 600;
+  line-height: 1.5;
+  margin-right: 4rpx;
 }
 .doc-error {
-  margin-top: 14rpx;
-  padding: 14rpx 18rpx;
-  border-radius: 12rpx;
-  background: #fef2f2;
+  margin-top: $sp-2;
+  display: flex;
+  align-items: flex-start;
+  gap: 8rpx;
+  padding: 14rpx $sp-2;
+  border-radius: $radius-sm;
+  background: $danger-light;
   color: #b91c1c;
-  font-size: 22rpx;
+  font-size: $fs-caption;
   line-height: 1.5;
 }
 .doc-foot {
-  margin-top: 18rpx;
-  padding-top: 18rpx;
-  border-top: 1rpx solid #edf2f2;
+  margin-top: $sp-3;
+  padding-top: $sp-3;
+  border-top: 1rpx solid $border-light;
 }
 .doc-enter {
-  font-size: 23rpx;
-  color: #0f766e;
+  font-size: $fs-caption;
+  color: $primary;
   font-weight: 600;
 }
 .doc-delete {
   display: flex;
   align-items: center;
   gap: 6rpx;
-  font-size: 22rpx;
-  color: #dc2626;
-  padding: 6rpx 4rpx 6rpx 16rpx;
+  font-size: $fs-caption;
+  color: $danger;
+  padding: 6rpx 4rpx 6rpx $sp-2;
 }
 
+/* ---------- 骨架屏 ---------- */
 .skeleton-line {
   height: 32rpx;
-  border-radius: 8rpx;
-  background: #eef4f3;
-  margin-bottom: 20rpx;
+  border-radius: $radius-sm;
+  background: $bg-muted;
+  margin-bottom: $sp-3;
 }
 .w60 { width: 60%; }
 .w90 { width: 90%; }
 .w40 { width: 40%; }
-.empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 20rpx;
-  padding: 72rpx 24rpx;
-  color: #94a3b8;
-  font-size: 26rpx;
-  text-align: center;
-}
 
-/* 空态里的「支持格式」标签：让用户一眼看到可以传什么 */
+/* ---------- 空态里的「支持格式」标签：让用户一眼看到可以传什么 ---------- */
 .fmt-tags {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 12rpx;
+  gap: $sp-2;
+  margin: $sp-1 0;
 }
 .fmt-tag {
   display: flex;
   align-items: center;
   gap: 6rpx;
-  padding: 8rpx 18rpx;
-  border-radius: 999rpx;
-  background: #f1f5f9;
-  border: 1rpx solid #e2e8f0;
+  padding: $sp-1 $sp-2;
+  border-radius: $radius-pill;
+  background: $bg-page;
+  border: 1rpx solid $border;
 }
 .fmt-tag-text {
-  font-size: 23rpx;
-  color: #475569;
+  font-size: $fs-caption;
+  color: $text-secondary;
   font-weight: 500;
 }
 </style>

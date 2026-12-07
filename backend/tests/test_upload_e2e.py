@@ -35,12 +35,19 @@ def test_upload_text_pdf_end_to_end(client, auth):
         assert 1 <= kp["page_start"] <= kp["page_end"] <= 2
 
 
-def test_upload_scanned_pdf_marks_failed(client, auth):
+def test_upload_scanned_pdf_marks_failed(client, auth, monkeypatch):
     """空白/无法识别的扫描件：状态落为 failed 并给出可读原因，不抛 500。
 
     需求变更后扫描件会先尝试 OCR（见 test_multiformat.py），只有 OCR 也识别不出
     内容时才判失败；此处用完全空白的 PDF 覆盖该兜底路径。
     """
+    from app.services import ai_service
+
+    # 用桩返回空识别结果，避免测试依赖真实视觉服务
+    monkeypatch.setattr(
+        ai_service, "vision_ocr",
+        lambda image_bytes, describe_visual=False: "",
+    )
     course_id = _course(client, auth)
     body = upload_pdf(client, auth, course_id, make_blank_pdf(1)).get_json()
 

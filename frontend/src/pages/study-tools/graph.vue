@@ -88,7 +88,7 @@ function openTutor(node: LearningGraphNode): void {
 .graph-list { padding: 20rpx 24rpx; background: $bg-card; border: 1rpx solid $border-light; border-radius: $radius-lg; box-shadow: $shadow-card; }
 .graph-node { display: flex; gap: 18rpx; min-height: 98rpx; }
 .node-rail { width: 34rpx; display: flex; flex-direction: column; align-items: center; flex-shrink: 0; }
-.node-dot { width: 20rpx; height: 20rpx; margin-top: 9rpx; border-radius: 50%; background: $primary; box-shadow: 0 0 0 7rpx #ccfbf1; }
+.node-dot { width: 20rpx; height: 20rpx; margin-top: 9rpx; border-radius: 50%; background: $primary; box-shadow: 0 0 0 7rpx #e0e7ff; }
 .node-line { width: 2rpx; flex: 1; min-height: 50rpx; margin-top: 8rpx; background: #cbd5e1; }
 .node-content { flex: 1; min-width: 0; padding: 2rpx 0 24rpx; border-bottom: 1rpx solid $border-light; }
 .graph-node:last-child .node-content { border-bottom: 0; }
@@ -97,7 +97,7 @@ function openTutor(node: LearningGraphNode): void {
 .node-knowledge { padding-left: 60rpx; }
 .node-document .node-dot { width: 16rpx; height: 16rpx; background: #2563eb; box-shadow: 0 0 0 6rpx #dbeafe; }
 .node-section .node-dot { width: 13rpx; height: 13rpx; background: #64748b; box-shadow: 0 0 0 5rpx #f1f5f9; }
-.node-knowledge .node-dot { width: 13rpx; height: 13rpx; background: #0f766e; box-shadow: 0 0 0 5rpx #ccfbf1; }
+.node-knowledge .node-dot { width: 13rpx; height: 13rpx; background: #4f46e5; box-shadow: 0 0 0 5rpx #e0e7ff; }
 .node-meta { display: flex; justify-content: space-between; align-items: center; }
 .node-type { color: $text-muted; font-size: 20rpx; }
 .node-action { color: $primary; font-size: 21rpx; font-weight: 600; }

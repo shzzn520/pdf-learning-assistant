@@ -92,7 +92,7 @@ function goReport(): void {
     </view>
     <view class="tool-list">
       <view class="tool-row" @tap="openCourseTool('/pages/study-tools/flashcards')">
-        <view class="tool-mark mint"><wd-icon name="edit" size="38rpx" color="#0f766e" /></view>
+        <view class="tool-mark mint"><wd-icon name="edit" size="38rpx" color="#4f46e5" /></view>
         <view class="tool-main">
           <view class="tool-title">记忆卡片</view>
           <view class="tool-copy">主动回想知识点，安排间隔复习</view>
@@ -148,7 +148,7 @@ function goReport(): void {
         <text class="chevron">›</text>
       </view>
       <view class="tool-row last" @tap="goReport">
-        <view class="tool-mark mint"><wd-icon name="chart" size="38rpx" color="#0f766e" /></view>
+        <view class="tool-mark mint"><wd-icon name="chart" size="38rpx" color="#4f46e5" /></view>
         <view class="tool-main">
           <view class="tool-title">学情报告</view>
           <view class="tool-copy">查看正确率趋势、薄弱知识点与复习完成率</view>
@@ -177,7 +177,7 @@ function goReport(): void {
 .tool-row { min-height: 124rpx; display: flex; align-items: center; gap: 20rpx; border-bottom: 1rpx solid $border-light; }
 .tool-row.last { border-bottom: 0; }
 .tool-mark { width: 76rpx; height: 76rpx; display: flex; align-items: center; justify-content: center; border-radius: 22rpx; flex-shrink: 0; }
-.mint { background: #ccfbf1; }
+.mint { background: #e0e7ff; }
 .blue { background: #dbeafe; }
 .amber { background: #fef3c7; }
 .violet { background: #ede9fe; }

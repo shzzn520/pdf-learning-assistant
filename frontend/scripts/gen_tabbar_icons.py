@@ -12,8 +12,8 @@ SCALE = 4
 W = SIZE * SCALE
 LW = 6 * SCALE  # 线宽
 
-NORMAL = (148, 163, 184, 255)   # #94A3B8
-ACTIVE = (15, 118, 110, 255)    # #0F766E
+NORMAL = (107, 114, 128, 255)   # #6B7280 未选中态，与 pages.json tabBar.color 一致
+ACTIVE = (79, 70, 229, 255)     # #4F46E5 选中态，与 pages.json tabBar.selectedColor 一致
 
 
 def s(v):

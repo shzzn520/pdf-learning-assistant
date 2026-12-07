@@ -181,11 +181,11 @@ function stopEarly(): void {
 .duration-number { color: $text-main; font-size: 34rpx; font-weight: 700; }
 .duration-unit { margin-top: 3rpx; color: $text-muted; font-size: 20rpx; }
 .start-btn { margin-top: 24rpx; }
-.timer-card { padding: 40rpx 28rpx 30rpx; text-align: center; border-radius: $radius-lg; background: #ecfdf5; border: 1rpx solid #99f6e4; }
-.session-label { color: #0f766e; font-size: 23rpx; font-weight: 600; }
-.timer-value { margin-top: 16rpx; color: #134e4a; font-size: 90rpx; line-height: 1.15; font-weight: 700; letter-spacing: -2rpx; }
+.timer-card { padding: 40rpx 28rpx 30rpx; text-align: center; border-radius: $radius-lg; background: #eef2ff; border: 1rpx solid #c7d2fe; }
+.session-label { color: #4f46e5; font-size: 23rpx; font-weight: 600; }
+.timer-value { margin-top: 16rpx; color: #1e1b4b; font-size: 90rpx; line-height: 1.15; font-weight: 700; letter-spacing: -2rpx; }
 .timer-help { margin-top: 8rpx; color: #475569; font-size: 21rpx; line-height: 1.5; }
-.stop-btn { margin-top: 28rpx; border-color: #0f766e; }
+.stop-btn { margin-top: 28rpx; border-color: #4f46e5; }
 .summary-row { display: flex; padding: 24rpx 8rpx; background: $bg-card; border: 1rpx solid $border-light; border-radius: $radius-lg; box-shadow: $shadow-card; }
 .summary-cell { flex: 1; display: flex; flex-direction: column; align-items: center; border-right: 1rpx solid $border-light; }
 .summary-cell:last-child { border-right: 0; }

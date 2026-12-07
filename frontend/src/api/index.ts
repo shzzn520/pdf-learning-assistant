@@ -15,6 +15,7 @@ import type {
   CourseDetail,
   Difficulty,
   DocumentDetail,
+  DocumentExportResult,
   DocumentNote,
   FavoriteResult,
   Flashcard,
@@ -34,6 +35,7 @@ import type {
   MockExam,
   Mistake,
   MistakeExplanation,
+  MistakeVariantResult,
   NotifyLedger,
   ParseStatus,
   NotifyOffResult,
@@ -45,6 +47,7 @@ import type {
   ReviewCompleteResult,
   ReviewResult,
   ReviewToday,
+  SavedKnowledgePoint,
   StatsSummary,
   StudyReport,
   TutorSession,
@@ -83,6 +86,8 @@ export const documentApi = {
   detail: (id: number) => get<DocumentDetail>(`/documents/${id}`),
   /** 异步解析状态：上传返回 parsing 后按 1s 间隔轮询至终态 */
   parseStatus: (id: number) => get<ParseStatus>(`/documents/${id}/parse-status`),
+  /** 导出 Markdown 复习讲义 */
+  exportMarkdown: (id: number) => get<DocumentExportResult>(`/documents/${id}/export`),
   notes: (id: number) => get<DocumentNote[]>(`/documents/${id}/notes`),
   createNote: (id: number, data: { content: string; page_start: number; page_end?: number; quote?: string }) =>
     post<DocumentNote>(`/documents/${id}/notes`, data),
@@ -101,7 +106,11 @@ export const knowledgeApi = {
   /** 收藏/取消收藏为同一接口，返回值即最终状态 */
   toggleFavorite: (id: number) => post<FavoriteResult>(`/knowledge/${id}/favorite`),
   /** 提问 → { answer, sources: [{ page_start, page_end }] } */
-  ask: (id: number, question: string) => post<AskResult>(`/knowledge/${id}/ask`, { question })
+  ask: (id: number, question: string) => post<AskResult>(`/knowledge/${id}/ask`, { question }),
+  /** 跨课程收藏知识点列表 */
+  favorites: () => get<SavedKnowledgePoint[]>('/knowledge/favorites'),
+  /** 跨课程检索知识点 */
+  search: (q: string) => get<SavedKnowledgePoint[]>('/knowledge/search', { q })
 }
 
 /** 生成题目入参：题量 1~50、题型非空（spec 4） */
@@ -143,7 +152,10 @@ export const reviewApi = {
     del<{ record_id: number; removed: boolean }>(`/mistakes/${recordId}`),
   /** 错题针对性讲解：错因归类与一步式提示 */
   explainMistake: (questionId: number) =>
-    post<MistakeExplanation>(`/mistakes/${questionId}/explain`)
+    post<MistakeExplanation>(`/mistakes/${questionId}/explain`),
+  /** 错题举一反三：生成 1 道同类巩固变式题（不含答案） */
+  variantMistake: (questionId: number) =>
+    post<MistakeVariantResult>(`/mistakes/${questionId}/variant`)
 }
 
 export const statsApi = {

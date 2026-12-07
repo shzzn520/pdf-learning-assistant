@@ -1,86 +1,131 @@
 /* ==========================================================================
-   全局基础样式与组件类 — 依据 ui-ux-pro-max：Flat Design、移动优先、
-   触控目标 ≥88rpx(44pt)、正文对比度 ≥4.5:1、间距取 8 的倍数。
+   全局基础样式与组件类 — v2
+   设计原则：Flat Design（扁平）、移动优先、触控目标 ≥88rpx(44pt)、
+   正文对比度 ≥4.5:1、间距取 8 的倍数、动效按用途分档。
+   本文件是「设计系统层」：页面只组合类名，不重复定义卡片/按钮/徽标。
    ========================================================================== */
 
+/* ---------- 应用外壳：页面底色 + 居中应用列 ---------- */
+/* page 在 H5 编译为 uni-page-body；小程序端即页面根节点。
+   外层用 $bg-canvas（桌面端可见的画布色），内容列用 $bg-page。 */
 page {
-  background: $bg-page;
+  background: $bg-canvas;
   color: $text-main;
   font-family: $font-family;
   font-size: $fs-body;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* 应用列：手机端铺满；视口 >480px 时收拢为居中定宽列，
+   保证桌面端与移动端拥有完全一致的版式与阅读节奏。 */
+.page {
+  width: 100%;
+  max-width: $app-max-width;
+  margin-left: auto;
+  margin-right: auto;
+  min-height: 100vh;
+  box-sizing: border-box;
+  padding: $sp-3;
+  padding-bottom: calc(#{$sp-4} + constant(safe-area-inset-bottom));
+  padding-bottom: calc(#{$sp-4} + env(safe-area-inset-bottom));
+  background: $bg-page;
 }
 
 /* ---------- 布局 ---------- */
-.page {
-  padding: 24rpx;
-  min-height: 100vh;
-  box-sizing: border-box;
-  padding-bottom: calc(24rpx + constant(safe-area-inset-bottom));
-  padding-bottom: calc(24rpx + env(safe-area-inset-bottom));
-}
 /* WXSS 不支持通配符选择器 *（编译报 unexpected token *），
    改用 flex 纵向 + gap 达成「相邻块间距」的同一效果 */
-.stack { display: flex; flex-direction: column; gap: 20rpx; }
+.stack { display: flex; flex-direction: column; gap: $sp-3; }
 .row { display: flex; flex-direction: row; align-items: center; }
 .col { display: flex; flex-direction: column; }
 .center { align-items: center; justify-content: center; }
 .between { justify-content: space-between; }
 .flex-1 { flex: 1; min-width: 0; }
 .wrap { flex-wrap: wrap; }
+.gap-2 { gap: $sp-2; }
+.gap-3 { gap: $sp-3; }
+.mt-2 { margin-top: $sp-2; }
+.mt-3 { margin-top: $sp-3; }
+.mt-4 { margin-top: $sp-4; }
 
 /* ---------- 卡片 ---------- */
 .card {
   background: $bg-card;
   border-radius: $radius-lg;
-  padding: 28rpx;
+  padding: $sp-4;
   border: 1rpx solid $border-light;
   box-shadow: $shadow-card;
+  box-sizing: border-box;
 }
-/* 紧凑卡片：列表容器用 */
+/* 紧凑卡片：列表容器用（内部行自带分隔线） */
 .card-flat {
   background: $bg-card;
   border-radius: $radius-lg;
-  padding: 8rpx 28rpx;
+  padding: $sp-1 $sp-4;
   border: 1rpx solid $border-light;
+  box-shadow: $shadow-card;
+  box-sizing: border-box;
 }
 
 /* ---------- 文本层级 ---------- */
 .t-display { font-size: $fs-display; font-weight: 700; line-height: 1.15; letter-spacing: -0.5rpx; }
-.t-h1 { font-size: $fs-h1; font-weight: 700; line-height: 1.25; }
+.t-h1 { font-size: $fs-h1; font-weight: 700; line-height: 1.25; letter-spacing: -0.5rpx; }
 .t-h2 { font-size: $fs-h2; font-weight: 700; line-height: 1.3; }
 .t-title { font-size: $fs-title; font-weight: 600; line-height: 1.35; }
 .t-body { font-size: $fs-body; line-height: 1.6; }
 .t-small { font-size: $fs-small; line-height: 1.5; }
 .t-caption { font-size: $fs-caption; line-height: 1.45; }
 .t-muted { color: $text-muted; }
+.t-faint { color: $text-faint; }
 .t-secondary { color: $text-secondary; }
 .t-primary { color: $primary; }
+.t-accent { color: $accent; }
 .t-success { color: $success; }
 .t-danger { color: $danger; }
 .t-bold { font-weight: 700; }
 .t-semi { font-weight: 600; }
+/* 数字统一等宽，避免计数变化时横向抖动 */
+.t-num { font-variant-numeric: tabular-nums; }
 .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 多行截断：摘要类文本最多 2 行 */
+.clamp-2 {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
 
 /* ---------- 区块标题行 ---------- */
 .section-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 16rpx;
+  gap: $sp-2;
+  padding: $sp-1 4rpx 0;
 }
-.section-title { font-size: $fs-title; font-weight: 600; color: $text-main; }
-.section-action { font-size: $fs-small; color: $primary; font-weight: 600; padding: 8rpx 0 8rpx 16rpx; }
+.section-title {
+  font-size: $fs-title;
+  font-weight: 700;
+  color: $text-main;
+  letter-spacing: -0.5rpx;
+}
+.section-action {
+  font-size: $fs-small;
+  color: $primary;
+  font-weight: 600;
+  padding: $sp-1 0 $sp-1 $sp-2;
+}
 
 /* ---------- 按钮（重置小程序 button 默认样式） ---------- */
 .btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: $sp-1;
   width: auto;
   margin: 0;
-  padding: 0 36rpx;
+  padding: 0 $sp-5;
   height: $touch-min;
   min-height: $touch-min;
   line-height: 1;
@@ -90,16 +135,21 @@ page {
   font-weight: 600;
   font-family: $font-family;
   box-sizing: border-box;
-  transition: transform 260ms cubic-bezier(0.34, 1.56, 0.64, 1),
-    opacity $dur-fast ease, background-color $dur-fast ease;
+  cursor: pointer;
+  transition: transform 260ms $ease-spring, opacity $dur-fast ease,
+    background-color $dur-fast ease, box-shadow $dur-fast ease;
 }
 .btn::after { border: none; }
-/* 按压反馈：按下 90ms 快速收缩，松手由上面的 260ms 弹性曲线回弹（y>1 产生轻微过冲） */
-.btn:active { opacity: 0.86; transform: scale(0.94); transition-duration: 90ms; }
-.btn:disabled { opacity: 0.5; }
+/* 按压反馈：按下 90ms 快速收缩，松手由 260ms 弹性曲线回弹 */
+.btn:active { opacity: 0.88; transform: scale(0.96); transition-duration: 90ms; }
+.btn:disabled { opacity: 0.45; }
 .btn-block { display: flex; width: 100%; }
 
-.btn-primary { background: $primary; color: $text-inverse; }
+.btn-primary {
+  background: $primary;
+  color: $text-inverse;
+  box-shadow: 0 6rpx 16rpx rgba(79, 70, 229, 0.28);
+}
 .btn-accent { background: $accent; color: $text-inverse; }
 .btn-secondary { background: $primary-light; color: $primary; }
 .btn-ghost { background: $bg-muted; color: $text-secondary; }
@@ -108,11 +158,19 @@ page {
 
 /* 小按钮：列表行内操作 */
 .btn-sm {
-  height: 64rpx;
-  min-height: 64rpx;
-  padding: 0 24rpx;
+  height: 68rpx;
+  min-height: 68rpx;
+  padding: 0 $sp-3;
   font-size: $fs-small;
   border-radius: $radius-sm;
+}
+
+/* 键盘可达性：桌面端 Tab 聚焦时给出清晰焦点环（鼠标点击不显示） */
+.btn:focus-visible,
+.chip:focus-visible,
+.list-item:focus-visible {
+  outline: 4rpx solid $primary-light;
+  outline-offset: 2rpx;
 }
 
 /* ---------- 图标容器（替代 emoji，统一视觉） ---------- */
@@ -120,8 +178,8 @@ page {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 72rpx;
-  height: 72rpx;
+  width: 76rpx;
+  height: 76rpx;
   border-radius: $radius-md;
   background: $primary-light;
   color: $primary;
@@ -130,6 +188,7 @@ page {
 .icon-box-lg { width: 96rpx; height: 96rpx; border-radius: $radius-lg; }
 .icon-box-accent { background: $accent-light; color: $accent; }
 .icon-box-success { background: $success-light; color: $success; }
+.icon-box-warning { background: $warning-light; color: $warning; }
 .icon-box-muted { background: $bg-muted; color: $text-muted; }
 
 /* ---------- 徽标 / 标签 ---------- */
@@ -137,18 +196,20 @@ page {
   display: inline-flex;
   align-items: center;
   gap: 4rpx;
-  padding: 4rpx 16rpx;
+  padding: 4rpx $sp-2;
   border-radius: $radius-pill;
   font-size: $fs-caption;
   font-weight: 600;
   line-height: 1.6;
   background: $primary-light;
   color: $primary;
+  white-space: nowrap;
 }
 .badge-neutral { background: $bg-muted; color: $text-secondary; }
 .badge-success { background: $success-light; color: $success; }
 .badge-warning { background: $warning-light; color: $warning; }
 .badge-danger { background: $danger-light; color: $danger; }
+.badge-accent { background: $accent-light; color: $accent; }
 /* 真题来源徽标：可能较长（年份+考试+题号），单行省略 */
 .badge-exam {
   background: $warning-light;
@@ -158,14 +219,14 @@ page {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.badge-ai { background: $bg-muted; color: $text-secondary; }
+.badge-ai { background: $accent-light; color: $accent; }
 
 /* ---------- 列表项 ---------- */
 .list-item {
   display: flex;
   align-items: center;
-  gap: 20rpx;
-  padding: 22rpx 0;
+  gap: $sp-3;
+  padding: $sp-3 0;
   border-bottom: 1rpx solid $border-light;
   transition: background-color $dur-instant ease;
 }
@@ -173,31 +234,33 @@ page {
 .list-item .li-main { flex: 1; min-width: 0; }
 /* 通用按压态：配合 view 的 hover-class 使用，避免每页各写一份 */
 .list-item-hover { background: $primary-lighter; }
-.chevron { color: #b6c4c3; font-size: $fs-small; }
+.chevron { color: $text-faint; font-size: $fs-small; }
 
 /* ---------- 统计卡 ---------- */
 .stat-card {
   background: $bg-card;
   border: 1rpx solid $border-light;
   border-radius: $radius-lg;
-  padding: 22rpx 24rpx 24rpx;
+  padding: $sp-3 $sp-3 $sp-4;
   display: flex;
   flex-direction: column;
   gap: 4rpx;
   position: relative;
   overflow: hidden;
+  box-shadow: $shadow-card;
   transition: transform $dur-instant $ease-out, box-shadow $dur-base $ease-out;
 }
-/* 左上角语义色细条：让四张卡一眼区分，又不喧宾夺主 */
+/* 顶部语义色细条：让四张卡一眼区分，又不喧宾夺主 */
 .stat-card::before {
   content: '';
   position: absolute;
-  left: 0;
-  top: 22rpx;
-  bottom: 22rpx;
-  width: 6rpx;
-  border-radius: 0 6rpx 6rpx 0;
+  left: $sp-3;
+  right: $sp-3;
+  top: 0;
+  height: 6rpx;
+  border-radius: 0 0 6rpx 6rpx;
   background: $primary;
+  opacity: 0.9;
 }
 .stat-card:active { transform: scale(0.985); }
 .stat-card .stat-head {
@@ -212,6 +275,7 @@ page {
   line-height: 1.1;
   letter-spacing: -0.5rpx;
   color: $primary;
+  font-variant-numeric: tabular-nums;
 }
 .stat-label { font-size: $fs-caption; color: $text-muted; font-weight: 500; }
 /* 正确率等比例指标：细进度条让「78%」有可感知的量的概念 */
@@ -228,30 +292,62 @@ page {
   background: $success;
   transition: width $dur-slow $ease-out;
 }
-/* 语义变体：细条与图标随指标改变颜色 */
+/* 语义变体：细条与数字随指标改变颜色 */
 .stat-card.is-success::before { background: $success; }
 .stat-card.is-warning::before { background: $warning; }
 .stat-card.is-accent::before { background: $accent; }
 .stat-card.is-success .stat-num { color: $success; }
 .stat-card.is-warning .stat-num { color: $warning; }
 .stat-card.is-accent .stat-num { color: $accent; }
-.grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16rpx; }
+.grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: $sp-2; }
 
 /* ---------- 空状态 ---------- */
 .empty {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 16rpx;
-  padding: 88rpx 24rpx;
+  gap: $sp-2;
+  padding: 96rpx $sp-3;
   color: $text-muted;
   font-size: $fs-small;
   text-align: center;
 }
-.empty .empty-icon { font-size: 64rpx; color: #c3d2d1; }
+.empty .empty-icon { font-size: 64rpx; color: $border; }
+.empty .empty-title { font-size: $fs-title; font-weight: 600; color: $text-main; }
+
+/* ---------- 表单 ---------- */
+.field {
+  width: 100%;
+  height: 96rpx;
+  padding: 0 $sp-3;
+  border-radius: $radius-md;
+  background: $bg-page;
+  border: 2rpx solid $border;
+  font-size: $fs-body;
+  color: $text-main;
+  box-sizing: border-box;
+  transition: border-color $dur-fast ease, background-color $dur-fast ease;
+}
+.field.textarea {
+  height: 168rpx;
+  padding: $sp-3;
+  line-height: 1.5;
+}
+.field:focus,
+.field:focus-within {
+  border-color: $primary;
+  background: $bg-card;
+}
+.field-ph { color: $text-faint; }
+.label {
+  font-size: $fs-body-sm;
+  font-weight: 600;
+  color: $text-secondary;
+  margin-bottom: $sp-2;
+}
 
 /* ---------- 其他 ---------- */
-.divider { height: 1rpx; background: $border-light; margin: 8rpx 0; }
+.divider { height: 1rpx; background: $border-light; margin: $sp-1 0; }
 .avatar {
   display: flex;
   align-items: center;
@@ -259,19 +355,19 @@ page {
   width: 104rpx;
   height: 104rpx;
   border-radius: $radius-pill;
-  background: $primary;
+  background: linear-gradient(135deg, $primary 0%, $primary-strong 100%);
   color: $text-inverse;
-  font-size: $fs-h1;
+  font-size: $fs-h2;
   font-weight: 700;
   flex-shrink: 0;
 }
-.surface-muted { background: $bg-muted; border-radius: $radius-md; padding: 24rpx; }
+.surface-muted { background: $bg-muted; border-radius: $radius-md; padding: $sp-3; }
 .chip {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 0 32rpx;
-  min-height: 64rpx;
+  padding: 0 $sp-4;
+  min-height: 68rpx;
   border-radius: $radius-pill;
   font-size: $fs-body-sm;
   font-weight: 600;
@@ -283,15 +379,111 @@ page {
     border-color $dur-fast $ease-out, transform $dur-instant $ease-out;
 }
 .chip:active { transform: scale(0.96); }
-.chip.active { background: $primary; color: $text-inverse; border-color: $primary; }
+.chip.active {
+  background: $primary;
+  color: $text-inverse;
+  border-color: $primary;
+  box-shadow: 0 4rpx 12rpx rgba(79, 70, 229, 0.24);
+}
+
+/* ---------- 骨架屏 ---------- */
+.skeleton-line {
+  height: 30rpx;
+  border-radius: $radius-sm;
+  background: linear-gradient(90deg, $bg-muted 25%, $primary-lighter 37%, $bg-muted 63%);
+  background-size: 400% 100%;
+  animation: skeleton 1.2s ease infinite;
+  margin-bottom: $sp-3;
+}
+@keyframes skeleton {
+  0% { background-position: 100% 50%; }
+  100% { background-position: 0 50%; }
+}
+
+/* ---------- 弹层（底部抽屉） ---------- */
+.mask {
+  position: fixed;
+  inset: 0;
+  background: rgba(30, 27, 75, 0.48);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  z-index: 99;
+  animation: mask-in 220ms $ease-out both;
+}
+.sheet {
+  width: 100%;
+  max-width: $app-max-width;
+  background: $bg-card;
+  border-radius: $radius-lg $radius-lg 0 0;
+  padding: $sp-4 $sp-4 calc(#{$sp-4} + env(safe-area-inset-bottom));
+  box-sizing: border-box;
+  animation: sheet-up 340ms $ease-out both;
+}
+@keyframes mask-in {
+  0% { opacity: 0; }
+  100% { opacity: 1; }
+}
+@keyframes sheet-up {
+  0% { transform: translateY(100%); }
+  100% { transform: translateY(0); }
+}
+
+/* ==========================================================================
+   桌面端适配（仅 H5 生效；小程序端不产生这些选择器）
+   --------------------------------------------------------------------------
+   视口 >480px 时 rpx 已锁定为 0.5px/单位（见 uni.scss 注释），
+   这里把「应用列」之外的原生容器一并收拢，避免导航栏/标签栏横跨整屏。
+   ========================================================================== */
+@media screen and (min-width: 481px) {
+  /* 原生导航栏：与内容列同宽居中 */
+  uni-page-head {
+    max-width: $app-max-width;
+    margin-left: auto;
+    margin-right: auto;
+    box-shadow: 0 1rpx 0 $border-light;
+  }
+  /* 原生底部标签栏：内联样式为 position:fixed;left:0;right:0，
+     配合 max-width + margin:auto 即可居中收拢 */
+  .uni-tabbar {
+    max-width: $app-max-width !important;
+    margin-left: auto !important;
+    margin-right: auto !important;
+    left: 0 !important;
+    right: 0 !important;
+    border-radius: $radius-lg $radius-lg 0 0;
+    box-shadow: 0 -4rpx 24rpx rgba(30, 27, 75, 0.08);
+  }
+  /* 内容列两侧加分隔，视觉上从画布中「浮起」 */
+  .page {
+    box-shadow: 0 0 0 1rpx $border-light, 0 24rpx 64rpx rgba(30, 27, 75, 0.08);
+  }
+}
+
+/* 指针设备（桌面鼠标）：补齐 hover 态，移动端触屏不受影响 */
+@media (hover: hover) and (pointer: fine) {
+  .btn-primary:hover { background: $primary-strong; }
+  .btn-secondary:hover { background: #c7d2fe; }
+  .btn-ghost:hover { background: $border-light; }
+  .btn-danger:hover { background: #fecaca; }
+  .chip:not(.active):hover { border-color: $primary; color: $primary; }
+  .list-item:hover { background: $primary-lighter; }
+  .stat-card:hover { box-shadow: $shadow-float; }
+}
 
 /* ---------- 减动效：尊重系统「减少动态效果」设置 ---------- */
 @media (prefers-reduced-motion: reduce) {
   .btn,
   .chip,
   .stat-card,
-  .stat-track-fill {
+  .stat-track-fill,
+  .list-item,
+  .mask,
+  .sheet,
+  .skeleton-line {
     transition-duration: 1ms;
+    animation-duration: 1ms;
+    animation-iteration-count: 1;
   }
   .btn:active,
   .chip:active,

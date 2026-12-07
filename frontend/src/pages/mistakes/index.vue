@@ -2,9 +2,9 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
 import { onShow, onPullDownRefresh } from '@dcloudio/uni-app'
-import { reviewApi } from '../../api'
+import { questionApi, reviewApi } from '../../api'
 import { fromNow, typeText } from '../../utils/format'
-import type { Mistake, MistakeExplanation } from '../../types/api'
+import type { AnswerResult, Mistake, MistakeExplanation, Question } from '../../types/api'
 import FadeIn from '../../components/animate/FadeIn.vue'
 
 const list = ref<Mistake[]>([])
@@ -17,6 +17,15 @@ const pageTick = ref(0)
 /** 当前展开讲解的错题（按 question_id 索引），避免重复请求。 */
 const explanation = ref<MistakeExplanation | null>(null)
 const explainingId = ref(0)
+
+/** 举一反三变式题弹窗状态 */
+const variantOpen = ref(false)
+const variantLoading = ref(false)
+const variantQuestion = ref<Question | null>(null)
+const variantPicked = ref<number[]>([])
+const variantFill = ref('')
+const variantFeedback = ref<AnswerResult | null>(null)
+const variantSubmitting = ref(false)
 
 const typeTabs = [
   { value: 'all', label: '全部' },
@@ -97,6 +106,68 @@ async function explain(item: Mistake): Promise<void> {
   }
 }
 
+async function openVariant(item: Mistake): Promise<void> {
+  variantOpen.value = true
+  variantLoading.value = true
+  variantQuestion.value = null
+  variantPicked.value = []
+  variantFill.value = ''
+  variantFeedback.value = null
+  try {
+    const res = await reviewApi.variantMistake(item.question_id)
+    variantQuestion.value = res.question
+  } catch (e) {
+    variantOpen.value = false
+  } finally {
+    variantLoading.value = false
+  }
+}
+
+function closeVariant(): void {
+  variantOpen.value = false
+  variantQuestion.value = null
+}
+
+function chooseVariant(idx: number): void {
+  if (variantFeedback.value || !variantQuestion.value) return
+  if (variantQuestion.value.question_type === 'multiple') {
+    const at = variantPicked.value.indexOf(idx)
+    if (at >= 0) variantPicked.value.splice(at, 1)
+    else variantPicked.value.push(idx)
+  } else {
+    variantPicked.value = [idx]
+  }
+}
+
+function canSubmitVariant(): boolean {
+  if (!variantQuestion.value) return false
+  if (variantQuestion.value.question_type === 'fill') return !!variantFill.value.trim()
+  return variantPicked.value.length > 0
+}
+
+async function submitVariant(): Promise<void> {
+  const q = variantQuestion.value
+  if (!q || !canSubmitVariant() || variantSubmitting.value) return
+  let answer = ''
+  if (q.question_type === 'fill') {
+    answer = variantFill.value.trim()
+  } else if (q.question_type === 'multiple') {
+    answer = variantPicked.value.slice().sort((a, b) => a - b).map((i) => 'ABCDEFGH'[i]).join(',')
+  } else if (q.question_type === 'boolean') {
+    answer = (q.options || [])[variantPicked.value[0]] || ''
+  } else {
+    answer = 'ABCDEFGH'[variantPicked.value[0]] || ''
+  }
+  variantSubmitting.value = true
+  try {
+    variantFeedback.value = await questionApi.answer(q.id, answer)
+  } catch (e) {
+    /* 已提示 */
+  } finally {
+    variantSubmitting.value = false
+  }
+}
+
 function remove(item: Mistake): void {
   uni.showModal({
     title: '移出错题本',
@@ -119,48 +190,52 @@ function remove(item: Mistake): void {
 <template>
   <view class="page stack">
     <FadeIn :trigger="pageTick">
-    <view class="tabs">
-      <view
-        class="tab-ind"
-        :style="{
-          width: `calc((100% - 12rpx) / ${typeTabs.length})`,
-          transform: `translateX(${activeIndex * 100}%)`
-        }"
-      />
-      <view
-        v-for="tab in typeTabs"
-        :key="tab.value"
-        class="tab"
-        :class="{ active: typeFilter === tab.value }"
-        @tap="typeFilter = tab.value"
-      >{{ tab.label }}</view>
-    </view>
+      <view class="tabs">
+        <view
+          class="tab-ind"
+          :style="{
+            width: `calc((100% - 12rpx) / ${typeTabs.length})`,
+            transform: `translateX(${activeIndex * 100}%)`
+          }"
+        />
+        <view
+          v-for="tab in typeTabs"
+          :key="tab.value"
+          class="tab"
+          :class="{ active: typeFilter === tab.value }"
+          @tap="typeFilter = tab.value"
+        >{{ tab.label }}</view>
+      </view>
     </FadeIn>
 
     <FadeIn v-if="kpFilter" :trigger="pageTick" :delay="110">
-    <view v-if="kpFilter" class="filter-tip">
-      <text class="ellipsis">仅显示「{{ kpFilterTitle }}」的错题</text>
-      <text class="filter-clear" @tap="clearKpFilter">查看全部</text>
-    </view>
+      <view class="filter-tip">
+        <view class="filter-tip-main">
+          <wd-icon name="filter" size="24rpx" color="#4f46e5" />
+          <text class="ellipsis">仅显示「{{ kpFilterTitle }}」的错题</text>
+        </view>
+        <text class="filter-clear" @tap="clearKpFilter">查看全部</text>
+      </view>
     </FadeIn>
 
     <FadeIn v-if="loading && !list.length" :trigger="pageTick" :delay="180">
-    <view class="card skeleton">
-      <view class="skeleton-line w80" />
-      <view class="skeleton-line w60" />
-      <view class="skeleton-line w90" />
-    </view>
+      <view class="card skeleton">
+        <view class="skeleton-line w80" />
+        <view class="skeleton-line w60" />
+        <view class="skeleton-line w90" />
+      </view>
     </FadeIn>
 
     <FadeIn v-else-if="!filtered.length" :trigger="pageTick" :delay="180">
-    <view class="card empty">
-      <wd-icon name="check-circle" size="72rpx" color="#a7f3d0" />
-      <text>{{ list.length ? '该题型下暂无错题' : '还没有错题，继续保持' }}</text>
-        <button class="btn btn-ghost btn-sm" @tap="clearKpFilter" v-if="kpFilter">查看全部错题</button>
+      <view class="card empty">
+        <wd-icon name="check-circle" size="72rpx" color="#a7f3d0" />
+        <text class="empty-title">{{ list.length ? '该题型下暂无错题' : '还没有错题' }}</text>
+        <text>{{ list.length ? '换个题型筛选看看' : '继续保持，答错的题会自动收进这里' }}</text>
+        <button v-if="kpFilter" class="btn btn-ghost btn-sm" @tap="clearKpFilter">查看全部错题</button>
       </view>
-      </FadeIn>
+    </FadeIn>
 
-      <view v-else class="stack">
+    <view v-else class="stack">
       <view v-for="item in filtered" :key="item.record_id" class="card mistake">
         <view class="m-head">
           <text class="badge">{{ typeText(item.question_type) }}</text>
@@ -171,7 +246,7 @@ function remove(item: Mistake): void {
         <view class="m-stem">{{ item.question_text }}</view>
 
         <view class="m-kp">
-          <wd-icon name="file" size="24rpx" color="#94a3b8" />
+          <wd-icon name="file" size="24rpx" color="#9ca3af" />
           <text class="m-kp-text ellipsis">{{ item.knowledge_title || '知识点已删除' }}</text>
         </view>
 
@@ -187,20 +262,79 @@ function remove(item: Mistake): void {
           <view class="m-btn" @tap="explain(item)">
             {{ explainingId === item.question_id && explanation ? '收起讲解' : '错因讲解' }}
           </view>
+          <view class="m-btn m-btn-soft" @tap="openVariant(item)">举一反三</view>
           <view class="m-btn m-btn-primary" @tap="redo(item)">重新练习</view>
-          <view class="m-btn" @tap="remove(item)">移除</view>
+          <view class="m-btn m-btn-danger" @tap="remove(item)">移除</view>
         </view>
+      </view>
+    </view>
+
+    <!-- 举一反三变式题弹窗 -->
+    <view v-if="variantOpen" class="v-mask" @tap="closeVariant">
+      <view class="v-sheet card" @tap.stop>
+        <view class="v-head">
+          <text class="v-title">举一反三 · 变式巩固</text>
+          <view class="v-close" @tap="closeVariant">关闭</view>
+        </view>
+
+        <view v-if="variantLoading" class="v-loading">正在根据该错题生成同类变式题…</view>
+
+        <template v-else-if="variantQuestion">
+          <view class="v-tags">
+            <text class="badge">{{ typeText(variantQuestion.question_type) }}</text>
+            <text class="badge badge-neutral">AI 变式</text>
+          </view>
+          <view class="v-stem">{{ variantQuestion.question_text }}</view>
+
+          <view v-if="variantQuestion.question_type !== 'fill'" class="v-opts">
+            <view
+              v-for="(opt, idx) in variantQuestion.options || []"
+              :key="idx"
+              class="v-opt"
+              :class="{ selected: variantPicked.indexOf(idx) >= 0 }"
+              @tap="chooseVariant(idx)"
+            >
+              <text class="v-opt-key">
+                {{ variantQuestion.question_type === 'boolean' ? (idx === 0 ? '对' : '错') : 'ABCDEFGH'[idx] }}
+              </text>
+              <text class="v-opt-text">{{ opt }}</text>
+            </view>
+          </view>
+          <input
+            v-else
+            v-model="variantFill"
+            class="field v-fill"
+            :disabled="!!variantFeedback"
+            placeholder="请输入答案"
+            placeholder-class="field-ph"
+          />
+
+          <view v-if="variantFeedback" class="v-fb" :class="variantFeedback.is_correct ? 'v-fb-ok' : 'v-fb-bad'">
+            <view class="v-fb-title">{{ variantFeedback.is_correct ? '回答正确，已巩固！' : '回答错误' }}</view>
+            <view class="v-fb-line">正确答案：{{ variantFeedback.correct_answer }}</view>
+            <view v-if="variantFeedback.explanation" class="v-fb-line">解析：{{ variantFeedback.explanation }}</view>
+          </view>
+
+          <button
+            v-if="!variantFeedback"
+            class="btn btn-primary btn-block mt16"
+            :disabled="!canSubmitVariant() || variantSubmitting"
+            @tap="submitVariant"
+          >{{ variantSubmitting ? '提交中…' : '提交答案' }}</button>
+          <button v-else class="btn btn-ghost btn-block mt16" @tap="closeVariant">完成</button>
+        </template>
       </view>
     </view>
   </view>
 </template>
 
 <style scoped lang="scss">
+/* ---------- 题型分段控件 ---------- */
 .tabs {
   position: relative;
   display: flex;
   padding: 6rpx;
-  border-radius: 16rpx;
+  border-radius: $radius-md;
   background: $bg-muted;
 }
 /* 指示器宽度与位移都由内联 style 给出，不依赖节点测量 */
@@ -209,63 +343,74 @@ function remove(item: Mistake): void {
   top: 6rpx;
   bottom: 6rpx;
   left: 6rpx;
-  border-radius: 12rpx;
+  border-radius: $radius-sm;
   background: $bg-card;
-  box-shadow: 0 2rpx 6rpx rgba(20, 48, 45, 0.08);
-  transition: transform $dur-base cubic-bezier(0.22, 1, 0.36, 1);
+  box-shadow: 0 2rpx 8rpx rgba(30, 27, 75, 0.1);
+  transition: transform $dur-base $ease-out;
 }
 .tab {
   position: relative;
   z-index: 1;
   flex: 1;
   text-align: center;
-  height: 64rpx;
-  line-height: 64rpx;
-  border-radius: 12rpx;
+  height: 68rpx;
+  line-height: 68rpx;
+  border-radius: $radius-sm;
   color: $text-muted;
-  font-size: 24rpx;
+  font-size: $fs-small;
   font-weight: 600;
-  transition: color $dur-fast ease;
+  transition: color $dur-fast ease, transform $dur-instant $ease-out;
 }
+/* 选中态只改字色：底色由滑动指示器承担，避免「白底 + 靛蓝底」两层叠加 */
 .tab.active {
-  background: $primary;
-  border-color: $primary;
-  color: #ffffff;
+  color: $primary;
 }
 
+/* ---------- 知识点筛选提示 ---------- */
 .filter-tip {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 16rpx 22rpx;
-  border-radius: 14rpx;
-  background: #f0fdfa;
-  border: 1rpx solid #ccfbf1;
-  font-size: 22rpx;
+  gap: $sp-2;
+  padding: $sp-2 $sp-3;
+  border-radius: $radius-md;
+  background: $primary-lighter;
+  border: 1rpx solid $primary-light;
+  font-size: $fs-caption;
   color: $primary;
+}
+.filter-tip-main {
+  display: flex;
+  align-items: center;
+  gap: 6rpx;
+  min-width: 0;
+  flex: 1;
 }
 .filter-clear {
   font-weight: 700;
+  flex-shrink: 0;
+  padding: 4rpx 0 4rpx $sp-2;
 }
 
+/* ---------- 错题卡 ---------- */
 .mistake {
-  padding: 24rpx 28rpx;
+  padding: $sp-3 $sp-4;
 }
 .m-head {
   display: flex;
   align-items: center;
-  gap: 12rpx;
+  gap: $sp-1;
 }
 .m-time {
   margin-left: auto;
-  font-size: 21rpx;
-  color: #b6c4c3;
+  font-size: $fs-caption;
+  color: $text-faint;
 }
 .m-stem {
-  margin-top: 16rpx;
-  font-size: 28rpx;
+  margin-top: $sp-2;
+  font-size: $fs-body;
   font-weight: 600;
-  color: #134e4a;
+  color: $text-main;
   line-height: 1.6;
   display: -webkit-box;
   -webkit-line-clamp: 3;
@@ -273,73 +418,209 @@ function remove(item: Mistake): void {
   overflow: hidden;
 }
 .m-kp {
-  margin-top: 14rpx;
+  margin-top: $sp-2;
   display: flex;
   align-items: center;
-  gap: 8rpx;
+  gap: 6rpx;
   min-width: 0;
 }
 .m-kp-text {
-  font-size: 22rpx;
+  font-size: $fs-caption;
   color: $text-muted;
   max-width: 520rpx;
 }
 /* 错因讲解卡片：来源固定指向原文页码，便于回看 */
-.m-explain { margin-top: 16rpx; padding: 16rpx; border-radius: 14rpx; background: rgba(15, 118, 110, 0.06); }
-.m-explain-head { display: flex; justify-content: space-between; align-items: center; }
-.m-cat { font-size: 24rpx; font-weight: 600; color: $primary; }
-.m-src { font-size: 20rpx; color: $text-muted; }
-.m-explain-text { display: block; margin-top: 10rpx; font-size: 24rpx; line-height: 1.6; color: $text-main; }
+.m-explain {
+  margin-top: $sp-2;
+  padding: $sp-2 $sp-3;
+  border-radius: $radius-md;
+  background: $primary-lighter;
+  border: 1rpx solid $primary-light;
+}
+.m-explain-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: $sp-2;
+}
+.m-cat {
+  font-size: $fs-small;
+  font-weight: 700;
+  color: $primary;
+}
+.m-src {
+  font-size: $fs-caption;
+  color: $text-muted;
+  flex-shrink: 0;
+}
+.m-explain-text {
+  display: block;
+  margin-top: $sp-1;
+  font-size: $fs-small;
+  line-height: 1.6;
+  color: $text-main;
+}
 
 .m-foot {
-  margin-top: 20rpx;
-  padding-top: 18rpx;
-  border-top: 1rpx solid #edf2f2;
+  margin-top: $sp-3;
+  padding-top: $sp-3;
+  border-top: 1rpx solid $border-light;
   display: flex;
-  gap: 16rpx;
+  /* 四个操作按钮在 320px 窄屏会挤压文字，允许换行保持可读 */
+  flex-wrap: wrap;
+  gap: $sp-2;
   justify-content: flex-end;
 }
 .m-btn {
-  padding: 0 28rpx;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 20rpx;
   height: 64rpx;
-  line-height: 64rpx;
-  border-radius: 999rpx;
+  border-radius: $radius-pill;
   background: $bg-muted;
   color: $text-secondary;
-  font-size: 23rpx;
+  font-size: $fs-caption;
   font-weight: 600;
+  transition: transform $dur-instant $ease-out, background-color $dur-fast $ease-out,
+    color $dur-fast $ease-out;
 }
-.m-btn-primary {
-  background: $primary-light;
+.m-btn-soft {
+  background: $primary-lighter;
   color: $primary;
 }
+.m-btn-primary {
+  background: $primary;
+  color: $text-inverse;
+}
+.m-btn-danger {
+  background: $danger-light;
+  color: $danger;
+}
 
+/* ---------- 举一反三弹窗 ---------- */
+.v-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 99;
+  background: rgba(15, 23, 42, 0.45);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: $sp-3;
+}
+.v-sheet {
+  width: 100%;
+  max-height: 82vh;
+  overflow-y: auto;
+  border-radius: $radius-lg;
+  padding: $sp-4;
+}
+.v-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: $sp-3;
+}
+.v-title {
+  font-size: $fs-title;
+  font-weight: 700;
+  color: $text-main;
+}
+.v-close {
+  font-size: $fs-small;
+  color: $text-muted;
+  /* 触控目标不小于 44pt（88rpx） */
+  min-height: 88rpx;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 $sp-3;
+}
+.v-loading {
+  padding: $sp-6 0;
+  text-align: center;
+  color: $text-muted;
+  font-size: $fs-small;
+}
+.v-tags {
+  display: flex;
+  gap: 10rpx;
+  margin-bottom: $sp-2;
+}
+.v-stem {
+  font-size: $fs-body;
+  font-weight: 600;
+  color: $text-main;
+  line-height: 1.55;
+  margin-bottom: $sp-3;
+}
+.v-opts {
+  display: flex;
+  flex-direction: column;
+  gap: 14rpx;
+}
+.v-opt {
+  display: flex;
+  align-items: flex-start;
+  gap: 14rpx;
+  padding: 18rpx 20rpx;
+  border-radius: $radius-md;
+  background: $bg-muted;
+  border: 1rpx solid $border-light;
+}
+.v-opt.selected {
+  background: $primary-lighter;
+  border-color: $primary;
+}
+.v-opt-key {
+  font-weight: 700;
+  color: $primary;
+  font-size: $fs-small;
+}
+.v-opt-text {
+  flex: 1;
+  font-size: $fs-small;
+  color: $text-main;
+  line-height: 1.5;
+}
+.v-fill {
+  margin-bottom: $sp-2;
+}
+.v-fb {
+  margin-top: $sp-3;
+  padding: $sp-3;
+  border-radius: $radius-md;
+  font-size: $fs-small;
+  line-height: 1.55;
+}
+.v-fb-ok {
+  background: #ecfdf5;
+  color: #065f46;
+}
+.v-fb-bad {
+  background: #fef2f2;
+  color: #991b1b;
+}
+.v-fb-title {
+  font-weight: 700;
+  margin-bottom: 6rpx;
+}
+.v-fb-line {
+  margin-top: 4rpx;
+}
+
+/* ---------- 骨架屏 ---------- */
 .skeleton-line {
   height: 30rpx;
-  border-radius: 8rpx;
-  background: #eef4f3;
-  margin-bottom: 18rpx;
+  border-radius: $radius-sm;
+  background: $bg-muted;
+  margin-bottom: $sp-3;
 }
 .w80 { width: 80%; }
 .w60 { width: 60%; }
 .w90 { width: 90%; }
-.empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 20rpx;
-  padding: 88rpx 24rpx;
-  color: $text-muted;
-  font-size: 26rpx;
-  text-align: center;
-}
 
 /* 筛选标签与操作按钮的按压反馈 */
-.tab,
-.m-btn {
-  transition: transform $dur-instant $ease-out, background-color $dur-fast $ease-out,
-    color $dur-fast $ease-out, border-color $dur-fast $ease-out;
-}
 .tab:active,
 .m-btn:active { transform: scale(0.95); opacity: 0.88; }
 

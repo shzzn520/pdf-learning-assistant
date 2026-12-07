@@ -259,6 +259,47 @@ def document_detail(document_id: int, user_id: int) -> dict:
     return data
 
 
+def export_markdown(document_id: int, user_id: int) -> dict:
+    """导出文档的 Markdown 复习讲义（含摘要、知识点与页码/章节来源）。"""
+    doc = get_owned_document(document_id, user_id)
+    unit = _unit_of(doc.file_format)
+    lines = [
+        f"# {doc.filename}",
+        "",
+        f"- 来源格式：{doc.file_format or 'pdf'}",
+        f"- 篇幅：{doc.page_count or 0} {unit}",
+    ]
+    if doc.summary:
+        lines.extend(["", "## 文档摘要", "", doc.summary.strip()])
+
+    kps = list(doc.knowledge_points)
+    lines.extend(["", f"## 知识点梳理（共 {len(kps)} 条）"])
+    for idx, kp in enumerate(kps, start=1):
+        span = (
+            f"第 {kp.page_start} {unit}"
+            if kp.page_start == kp.page_end
+            else f"第 {kp.page_start}-{kp.page_end} {unit}"
+        )
+        source_note = f"{span} · {kp.section_title}" if kp.section_title else span
+        lines.extend([
+            "",
+            f"### {idx}. {kp.title}",
+            "",
+            f"> 来源：{source_note}",
+        ])
+        if kp.summary:
+            lines.extend(["", f"**核心要点**：{kp.summary.strip()}"])
+        if kp.content:
+            lines.extend(["", kp.content.strip()])
+
+    base = os.path.splitext(doc.filename or "study_notes")[0] or "study_notes"
+    return {
+        "document_id": doc.id,
+        "filename": f"{base}-复习讲义.md",
+        "markdown": "\n".join(lines).strip() + "\n",
+    }
+
+
 def delete_document(document_id: int, user_id: int) -> dict:
     """删除文档：软删记录 + 清理文件与所有关联数据（AC-09）。"""
     doc = get_owned_document(document_id, user_id)

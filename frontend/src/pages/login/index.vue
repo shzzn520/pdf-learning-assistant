@@ -210,7 +210,7 @@ function handleWechatLogin(): void {
   content: '';
   flex: 1;
   height: 1rpx;
-  background: #e2eceb;
+  background: #eef0f7;
 }
 
 .login-foot {

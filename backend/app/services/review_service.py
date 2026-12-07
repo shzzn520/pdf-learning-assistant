@@ -271,6 +271,56 @@ def explain_mistake(question_id: int, user_id: int) -> dict:
     }
 
 
+def generate_variant(question_id: int, user_id: int) -> dict:
+    """错题举一反三：基于错题所属知识点生成 1 道同类巩固变式题（不下发答案）。"""
+    from . import ai_service
+
+    question = db.session.get(Question, question_id)
+    if question is None:
+        raise BizError(ErrorCode.QUESTION_NOT_FOUND, "题目不存在", 404)
+    kp = db.session.get(KnowledgePoint, question.knowledge_point_id)
+    if kp is None:
+        raise BizError(ErrorCode.KNOWLEDGE_NOT_FOUND, "知识点不存在", 404)
+    get_owned_knowledge(kp.id, user_id)
+    # 与错因讲解保持一致：只有调用者本人的有效错题才能生成变式，
+    # 否则传入他人题目 ID 时仍可能借自己的知识点越权触发 AI 生成。
+    record = db.session.execute(
+        db.select(AnswerRecord).where(
+            AnswerRecord.question_id == question_id,
+            AnswerRecord.user_id == user_id,
+            AnswerRecord.is_correct.is_(False),
+            AnswerRecord.removed_at.is_(None),
+        ).order_by(AnswerRecord.answered_at.desc()).limit(1)
+    ).scalars().first()
+    if record is None:
+        raise BizError(ErrorCode.RECORD_NOT_FOUND, "错题记录不存在", 404)
+
+    qtype = question.question_type or "single"
+    diff = question.difficulty or "medium"
+    rows = ai_service.generate_questions(kp, 1, diff, [qtype])
+    if not rows:
+        raise BizError(ErrorCode.AI_FAILED, "变式题生成失败，请稍后重试", 502)
+
+    row = rows[0]
+    variant = Question(
+        knowledge_point_id=kp.id,
+        question_type=row["question_type"],
+        difficulty=row["difficulty"],
+        question_text=row["question_text"],
+        options=row["options"],
+        answer_text=row["answer_text"],
+        explanation=row["explanation"],
+        source_type="ai",
+    )
+    db.session.add(variant)
+    db.session.commit()
+    return {
+        "source_question_id": question_id,
+        "knowledge_point_id": kp.id,
+        "question": variant.to_dict(),
+    }
+
+
 def remove_mistake(record_id: int, user_id: int) -> dict:
     """从错题本移除：软标记，保留答题记录用于统计。
 

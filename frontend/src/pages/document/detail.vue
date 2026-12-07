@@ -23,6 +23,7 @@ const askTarget = ref<KnowledgePoint | null>(null)
 const askText = ref('')
 const askLoading = ref(false)
 const askResult = ref<AskResult | null>(null)
+const exporting = ref(false)
 
 const knowledgePoints = computed(() => doc.value?.knowledge_points || [])
 const failed = computed(() => doc.value?.status === 'failed')
@@ -34,7 +35,7 @@ const unitIsSection = computed(() => unitLabel.value !== '页')
 const FORMAT_META: Record<string, { label: string; icon: string; color: string }> = {
   pdf: { label: 'PDF', icon: 'file-pdf', color: '#dc2626' },
   docx: { label: 'Word', icon: 'file-word', color: '#2563eb' },
-  md: { label: 'Markdown', icon: 'file', color: '#0f766e' },
+  md: { label: 'Markdown', icon: 'file', color: '#4f46e5' },
   image: { label: '图片', icon: 'image', color: '#7c3aed' },
   text: { label: '文本', icon: 'file-paste', color: '#0891b2' }
 }
@@ -129,6 +130,34 @@ function goNotes(): void {
   uni.navigateTo({ url: `/pages/study-tools/notes?documentId=${documentId.value}` })
 }
 
+async function exportStudyNotes(): Promise<void> {
+  if (exporting.value || !documentId.value) return
+  exporting.value = true
+  try {
+    const res = await documentApi.exportMarkdown(documentId.value)
+    uni.setClipboardData({
+      data: res.markdown,
+      success: () => {
+        uni.showToast({ title: '已复制 Markdown 复习讲义', icon: 'success' })
+      },
+      fail: () => {
+        uni.showModal({
+          title: res.filename || '复习讲义',
+          content: res.markdown.slice(0, 600),
+          showCancel: false
+        })
+      },
+      // 剪贴板回调结束后才解锁，避免复制过程中重复点击
+      complete: () => {
+        exporting.value = false
+      }
+    })
+  } catch (e) {
+    /* 已提示 */
+    exporting.value = false
+  }
+}
+
 function openAsk(item: KnowledgePoint): void {
   askTarget.value = item
   askText.value = ''
@@ -199,10 +228,17 @@ function goMistakes() {
             <text class="dot">·</text>
             <text>{{ fromNow(doc.created_at) }}</text>
           </view>
-          <view v-if="doc.status === 'parsed'" class="notes-link" @tap="goNotes">
-            <wd-icon name="edit" size="28rpx" color="#0f766e" />
-            <text>查看文档笔记与摘录</text>
-            <text class="notes-arrow">›</text>
+          <view v-if="doc.status === 'parsed'" class="doc-tools">
+            <view class="notes-link flex-1" @tap="goNotes">
+              <wd-icon name="edit" size="28rpx" color="#4f46e5" />
+              <text>笔记与摘录</text>
+              <text class="notes-arrow">›</text>
+            </view>
+            <view class="notes-link notes-link-alt flex-1" @tap="exportStudyNotes">
+              <wd-icon name="file" size="28rpx" color="#047857" />
+              <text>{{ exporting ? '导出中…' : '导出讲义' }}</text>
+              <text class="notes-arrow">›</text>
+            </view>
           </view>
 
           <view v-if="failed" class="fail-box">
@@ -225,7 +261,7 @@ function goMistakes() {
       </view>
 
       <view v-if="!knowledgePoints.length" class="card empty">
-        <wd-icon name="file" size="64rpx" color="#c3d2d1" />
+        <wd-icon name="file" size="64rpx" color="#dfe3ee" />
         <text>{{ failed ? '解析失败，暂无知识点' : '暂无知识点' }}</text>
       </view>
 
@@ -248,7 +284,7 @@ function goMistakes() {
             </view>
             <view class="fav" @tap="toggleFavorite(item)">
               <wd-icon :name="item.favorited ? 'star-on' : 'star'" size="40rpx"
-                       :color="item.favorited ? '#f59e0b' : '#b6c4c3'" />
+                       :color="item.favorited ? '#f59e0b' : '#9ca3af'" />
             </view>
           </view>
 
@@ -256,7 +292,7 @@ function goMistakes() {
 
           <view class="kp-actions">
             <view class="kp-btn kp-btn-primary" @tap="goPractice(item)">
-              <wd-icon name="edit" size="26rpx" color="#0f766e" />
+              <wd-icon name="edit" size="26rpx" color="#4f46e5" />
               <text>生成题目</text>
             </view>
             <view class="kp-btn" @tap="openAsk(item)">
@@ -270,7 +306,7 @@ function goMistakes() {
     </template>
 
     <view v-else class="card empty">
-      <wd-icon name="error-circle" size="64rpx" color="#c3d2d1" />
+      <wd-icon name="error-circle" size="64rpx" color="#dfe3ee" />
       <text>文档不存在或已删除</text>
     </view>
 
@@ -318,7 +354,7 @@ function goMistakes() {
 .head-name {
   font-size: 31rpx;
   font-weight: 700;
-  color: #134e4a;
+  color: #1e1b4b;
   word-break: break-all;
 }
 .head-meta {
@@ -329,17 +365,25 @@ function goMistakes() {
   align-items: center;
   gap: 8rpx;
 }
+.doc-tools {
+  display: flex;
+  gap: 14rpx;
+  margin-top: 20rpx;
+}
 .notes-link {
   display: flex;
   align-items: center;
   gap: 10rpx;
-  margin-top: 20rpx;
   padding: 16rpx 18rpx;
   border-radius: $radius-md;
   background: $primary-light;
   color: $primary;
   font-size: 23rpx;
   font-weight: 600;
+}
+.notes-link-alt {
+  background: #ecfdf5;
+  color: #047857;
 }
 .notes-arrow { margin-left: auto; font-size: 34rpx; line-height: 1; }
 /* 格式标签：PDF / Word / Markdown，颜色随格式 */
@@ -378,19 +422,19 @@ function goMistakes() {
 }
 
 .summary-card {
-  background: #f0fdfa;
-  border: 1rpx solid #ccfbf1;
+  background: #eef2ff;
+  border: 1rpx solid #e0e7ff;
 }
 .card-label {
   font-size: 22rpx;
   font-weight: 700;
-  color: #0f766e;
+  color: #4f46e5;
   letter-spacing: 1rpx;
 }
 .summary-text {
   margin-top: 10rpx;
   font-size: 26rpx;
-  color: #134e4a;
+  color: #1e1b4b;
   line-height: 1.7;
 }
 
@@ -403,14 +447,14 @@ function goMistakes() {
 .kp-title {
   font-size: 29rpx;
   font-weight: 600;
-  color: #134e4a;
+  color: #1e1b4b;
   line-height: 1.45;
 }
 .kp-page {
   margin-top: 8rpx;
   font-size: 21rpx;
-  color: #0f766e;
-  background: #f0fdfa;
+  color: #4f46e5;
+  background: #eef2ff;
   display: inline-block;
   padding: 2rpx 12rpx;
   border-radius: 999rpx;
@@ -440,14 +484,14 @@ function goMistakes() {
   padding: 0 24rpx;
   height: 64rpx;
   border-radius: 999rpx;
-  background: #f2f7f6;
+  background: #f5f6fb;
   color: #475569;
   font-size: 23rpx;
   font-weight: 600;
 }
 .kp-btn-primary {
-  background: #e6f7f3;
-  color: #0f766e;
+  background: #e0e7ff;
+  color: #4f46e5;
 }
 
 .loading-head {
@@ -460,7 +504,7 @@ function goMistakes() {
 .skeleton-line {
   height: 30rpx;
   border-radius: 8rpx;
-  background: #eef4f3;
+  background: #eef0f7;
   margin-bottom: 18rpx;
 }
 .w70 { width: 70%; }
@@ -497,7 +541,7 @@ function goMistakes() {
 .sheet-title {
   font-size: 32rpx;
   font-weight: 700;
-  color: #134e4a;
+  color: #1e1b4b;
   margin-bottom: 20rpx;
   line-height: 1.4;
 }
@@ -505,10 +549,10 @@ function goMistakes() {
   width: 100%;
   padding: 0 24rpx;
   border-radius: 16rpx;
-  background: #f5faf9;
-  border: 2rpx solid #d7e5e4;
+  background: #f5f6fb;
+  border: 2rpx solid #dfe3ee;
   font-size: 28rpx;
-  color: #134e4a;
+  color: #1e1b4b;
   box-sizing: border-box;
 }
 .field.textarea {
@@ -525,7 +569,7 @@ function goMistakes() {
 .answer-box {
   margin-top: 20rpx;
   max-height: 44vh;
-  background: #f7fbfa;
+  background: #f5f6fb;
   border-radius: 16rpx;
   padding: 22rpx;
   box-sizing: border-box;
@@ -533,12 +577,12 @@ function goMistakes() {
 .answer-title {
   font-size: 22rpx;
   font-weight: 700;
-  color: #0f766e;
+  color: #4f46e5;
 }
 .answer-text {
   margin-top: 8rpx;
   font-size: 26rpx;
-  color: #134e4a;
+  color: #1e1b4b;
   line-height: 1.75;
 }
 .answer-sources {
@@ -554,8 +598,8 @@ function goMistakes() {
 }
 .source-item {
   font-size: 21rpx;
-  color: #0f766e;
-  background: #e6f7f3;
+  color: #4f46e5;
+  background: #e0e7ff;
   padding: 4rpx 14rpx;
   border-radius: 999rpx;
 }

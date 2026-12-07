@@ -137,7 +137,8 @@ function goHome() {
 
     <view v-else-if="!total && !upcoming.length" class="card empty">
       <wd-icon name="check-circle" size="72rpx" color="#a7f3d0" />
-      <text>还没有复习计划，去文档里生成题目并答一次题就会自动排期</text>
+      <text class="empty-title">还没有复习计划</text>
+      <text>去文档里生成题目并答一次题，系统就会自动排期</text>
       <button class="btn btn-ghost btn-sm" @tap="goHome">回到首页</button>
     </view>
 
@@ -203,13 +204,14 @@ function goHome() {
         </view>
       </view>
     </template>
+
     <!-- 即将到期：只读展示，说明复习算法已排期 -->
     <template v-if="upcomingViews.length">
       <view class="section-head">
         <text class="section-title">即将到期</text>
         <text class="badge badge-neutral">未来 7 天</text>
       </view>
-      <view class="card upcoming">
+      <view class="card card-flat upcoming">
         <view v-for="item in upcomingViews" :key="item.id" class="up-row">
           <view class="up-main">
             <view class="up-title ellipsis">{{ item.title }}</view>
@@ -223,92 +225,98 @@ function goHome() {
 </template>
 
 <style scoped lang="scss">
+/* ---------- Hero：与首页主卡同一套视觉语言，保证跨页一致 ---------- */
 .hero {
   display: flex;
   align-items: center;
-  gap: 20rpx;
+  gap: $sp-3;
   background: linear-gradient(135deg, $primary 0%, $primary-strong 100%);
-  border-radius: 24rpx;
-  padding: 32rpx;
-  color: #fff;
-  box-shadow: 0 12rpx 28rpx rgba(15, 118, 110, 0.2);
+  border-radius: $radius-lg;
+  padding: $sp-4;
+  color: $text-inverse;
+  box-shadow: 0 16rpx 40rpx rgba(79, 70, 229, 0.28);
 }
 .hero-main {
   flex: 1;
   min-width: 0;
 }
 .hero-label {
-  font-size: 23rpx;
-  color: rgba(255, 255, 255, 0.78);
+  font-size: $fs-small;
+  color: rgba(255, 255, 255, 0.82);
 }
 .hero-num {
   margin-top: 4rpx;
-  font-size: 68rpx;
+  font-size: $fs-hero;
   font-weight: 700;
   line-height: 1.05;
   letter-spacing: -1rpx;
+  font-variant-numeric: tabular-nums;
 }
 .hero-unit {
-  font-size: 24rpx;
+  font-size: $fs-body-sm;
   font-weight: 500;
-  margin-left: 8rpx;
+  margin-left: $sp-1;
   color: rgba(255, 255, 255, 0.82);
 }
 .hero-sub {
-  margin-top: 10rpx;
-  font-size: 21rpx;
-  color: rgba(255, 255, 255, 0.72);
+  margin-top: $sp-1;
+  font-size: $fs-caption;
+  color: rgba(255, 255, 255, 0.75);
   line-height: 1.5;
 }
-.hero-points { margin-top: 16rpx; }
+.hero-points { margin-top: $sp-2; }
 .hero-warn {
   color: #fde68a;
   font-weight: 600;
 }
 .hero-cta {
   flex-shrink: 0;
-  padding: 0 32rpx;
-  height: 76rpx;
-  line-height: 76rpx;
-  border-radius: 999rpx;
+  padding: 0 $sp-4;
+  height: 80rpx;
+  line-height: 80rpx;
+  border-radius: $radius-pill;
   background: $bg-card;
   color: $primary;
-  font-size: 26rpx;
+  font-size: $fs-body-sm;
   font-weight: 700;
+  box-shadow: 0 6rpx 16rpx rgba(30, 27, 75, 0.16);
 }
 
+/* ---------- 任务卡 ---------- */
 .task {
-  padding: 24rpx 28rpx;
+  padding: $sp-3 $sp-4;
 }
+/* 逾期：左侧红色细条 + 极浅红底，一眼可辨但不刺眼 */
 .task-overdue {
-  border-color: $danger-light;
-  background: #fffbfb;
+  border-color: #fecaca;
+  background: #fffafa;
+  box-shadow: inset 6rpx 0 0 $danger, $shadow-card;
 }
 .task-head {
   display: flex;
   align-items: flex-start;
-  gap: 16rpx;
+  gap: $sp-2;
 }
 .task-title {
   flex: 1;
-  font-size: 29rpx;
+  font-size: $fs-title;
   font-weight: 600;
   color: $text-main;
   line-height: 1.5;
 }
 .task-due {
   flex-shrink: 0;
-  font-size: 21rpx;
+  font-size: $fs-caption;
   font-weight: 600;
-  color: #dc2626;
-  padding-top: 4rpx;
+  color: $danger;
+  padding-top: 6rpx;
 }
 .task-due-normal {
   color: $primary;
 }
 .task-summary {
-  margin-top: 10rpx;
-  font-size: 24rpx;
+  margin-top: $sp-1;
+  font-size: $fs-small;
   color: $text-muted;
   line-height: 1.65;
   display: -webkit-box;
@@ -317,80 +325,86 @@ function goHome() {
   overflow: hidden;
 }
 .task-meta {
-  margin-top: 12rpx;
-  font-size: 21rpx;
+  margin-top: $sp-2;
+  font-size: $fs-caption;
   color: $text-muted;
   display: flex;
   align-items: center;
-  gap: 8rpx;
+  gap: 6rpx;
 }
 .dot {
-  color: #cbd5e1;
+  color: $border;
 }
 .task-actions {
-  margin-top: 20rpx;
-  padding-top: 18rpx;
-  border-top: 1rpx solid #edf2f2;
+  margin-top: $sp-3;
+  padding-top: $sp-3;
+  border-top: 1rpx solid $border-light;
   display: flex;
-  gap: 14rpx;
+  gap: $sp-2;
   justify-content: flex-end;
 }
 .act {
-  padding: 0 26rpx;
-  height: 64rpx;
-  line-height: 64rpx;
-  border-radius: 999rpx;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 $sp-3;
+  height: 68rpx;
+  border-radius: $radius-pill;
   background: $bg-muted;
   color: $text-secondary;
-  font-size: 23rpx;
+  font-size: $fs-caption;
   font-weight: 600;
+  transition: transform $dur-instant $ease-out, opacity $dur-instant ease,
+    background-color $dur-fast $ease-out;
 }
 .act-primary {
-  background: #e6f7f3;
+  background: $primary-light;
   color: $primary;
 }
 .act-ok {
-  background: #0f766e;
-  color: #fff;
+  background: $success;
+  color: $text-inverse;
 }
 
+/* ---------- 骨架屏 ---------- */
 .skeleton-line {
   height: 30rpx;
-  border-radius: 8rpx;
-  background: #eef4f3;
-  margin-bottom: 18rpx;
+  border-radius: $radius-sm;
+  background: $bg-muted;
+  margin-bottom: $sp-3;
 }
 .w70 { width: 70%; }
 .w90 { width: 90%; }
 
-/* 今日无到期任务 */
+/* ---------- 今日无到期任务 ---------- */
 .zero-card {
-  background: #f0fdfa;
-  border: 1rpx solid #ccfbf1;
-  padding: 28rpx;
+  background: $primary-lighter;
+  border: 1rpx solid $primary-light;
+  box-shadow: none;
+  padding: $sp-4;
 }
 .zero-title {
-  font-size: 29rpx;
+  font-size: $fs-title;
   font-weight: 700;
   color: $primary;
 }
 .zero-sub {
-  margin-top: 10rpx;
-  font-size: 24rpx;
+  margin-top: $sp-1;
+  font-size: $fs-small;
   color: $text-secondary;
   line-height: 1.65;
 }
 
-/* 即将到期 */
+/* ---------- 即将到期 ---------- */
 .upcoming {
-  padding: 4rpx 28rpx;
+  padding: $sp-1 $sp-4;
 }
 .up-row {
   display: flex;
   align-items: center;
-  gap: 16rpx;
-  padding: 20rpx 0;
-  border-bottom: 1rpx solid #edf2f2;
+  gap: $sp-2;
+  padding: $sp-3 0;
+  border-bottom: 1rpx solid $border-light;
 }
 .up-row:last-child {
   border-bottom: none;
@@ -400,44 +414,30 @@ function goHome() {
   min-width: 0;
 }
 .up-title {
-  font-size: 27rpx;
+  font-size: $fs-body;
   font-weight: 600;
   color: $text-main;
 }
 .up-meta {
   margin-top: 6rpx;
-  font-size: 21rpx;
+  font-size: $fs-caption;
   color: $text-muted;
 }
 .up-go {
   flex-shrink: 0;
-  padding: 0 22rpx;
-  height: 56rpx;
-  line-height: 56rpx;
-  border-radius: 999rpx;
-  background: $bg-muted;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 $sp-3;
+  height: 60rpx;
+  border-radius: $radius-pill;
+  background: $primary-light;
   color: $primary;
-  font-size: 22rpx;
+  font-size: $fs-caption;
   font-weight: 600;
 }
 
-.empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 20rpx;
-  padding: 88rpx 24rpx;
-  color: $text-muted;
-  font-size: 26rpx;
-  text-align: center;
-}
-
 /* 复习操作按钮：加按压反馈（原先点下去毫无回应，触感偏「假」） */
-.act,
-.hero-cta {
-  transition: transform $dur-instant $ease-out, opacity $dur-instant ease,
-    background-color $dur-fast $ease-out;
-}
 .act:active,
 .hero-cta:active {
   transform: scale(0.95);

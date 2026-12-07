@@ -185,6 +185,15 @@ function goMistakes() {
 function goSocial() {
   uni.navigateTo({ url: '/pages/social/index' })
 }
+function goSaved() {
+  uni.navigateTo({ url: '/pages/knowledge/saved?tab=favorites' })
+}
+function goStudyTools() {
+  uni.navigateTo({ url: '/pages/study-tools/index' })
+}
+function goReport() {
+  uni.navigateTo({ url: '/pages/study-tools/report' })
+}
 
 function logout() {
   uni.showModal({
@@ -203,107 +212,137 @@ function logout() {
 <template>
   <view class="page stack">
     <FadeIn :trigger="pageTick">
-    <!-- 用户信息 -->
-    <view class="card user-card">
-      <view class="row">
-        <view class="avatar-lg">{{ user.initial }}</view>
-        <view class="flex-1 user-main">
-          <view class="user-name">{{ user.nickname || '同学' }}</view>
-          <view class="user-sub">已学习 {{ stats.study_days }} 天 · 连续打卡 {{ stats.streak_days }} 天</view>
-          <view class="user-points">
-            <PointsBadge :value="stats.points" :delta="0" label="累计积分" />
+      <!-- 用户信息 -->
+      <view class="card user-card">
+        <view class="row">
+          <view class="avatar-lg">{{ user.initial }}</view>
+          <view class="flex-1 user-main">
+            <view class="user-name">{{ user.nickname || '同学' }}</view>
+            <view class="user-sub">已学习 {{ stats.study_days }} 天 · 连续打卡 {{ stats.streak_days }} 天</view>
+            <view class="user-points">
+              <PointsBadge :value="stats.points" :delta="0" label="累计积分" />
+            </view>
+          </view>
+          <view class="checkin" :class="{ done: stats.checked_in_today }" @tap="doCheckin">
+            {{ stats.checked_in_today ? '已打卡' : '打卡' }}
           </view>
         </view>
-        <view class="checkin" :class="{ done: stats.checked_in_today }" @tap="doCheckin">
-          {{ stats.checked_in_today ? '已打卡' : '打卡' }}
-        </view>
       </view>
-    </view>
     </FadeIn>
 
     <FadeIn :trigger="pageTick" :delay="140">
-    <!-- 核心数据 -->
-    <view class="grid-2">
-      <view class="stat-card">
-        <view class="stat-num"><CountUp :to="stats.study_days" :duration="2" :trigger="pageTick" /></view>
-        <view class="stat-label">累计学习天数</view>
+      <!-- 核心数据 -->
+      <view class="grid-2">
+        <view class="stat-card">
+          <view class="stat-num"><CountUp :to="stats.study_days" :duration="2" :trigger="pageTick" /></view>
+          <view class="stat-label">累计学习天数</view>
+        </view>
+        <view class="stat-card is-accent">
+          <view class="stat-num"><CountUp :to="stats.streak_days" :duration="2" :trigger="pageTick" /></view>
+          <view class="stat-label">连续打卡天数</view>
+        </view>
+        <view class="stat-card is-tap" @tap="goSaved">
+          <view class="stat-num"><CountUp :to="stats.favorite_count" :duration="2" :trigger="pageTick" /></view>
+          <view class="stat-label">收藏知识点 ›</view>
+        </view>
+        <view class="stat-card is-success">
+          <view class="stat-num">{{ accuracy }}<text class="stat-unit">%</text></view>
+          <view class="stat-label">答题正确率（共 {{ stats.total_answered }} 次）</view>
+        </view>
       </view>
-      <view class="stat-card">
-        <view class="stat-num"><CountUp :to="stats.streak_days" :duration="2" :trigger="pageTick" /></view>
-        <view class="stat-label">连续打卡天数</view>
-      </view>
-      <view class="stat-card">
-        <view class="stat-num"><CountUp :to="stats.favorite_count" :duration="2" :trigger="pageTick" /></view>
-        <view class="stat-label">收藏知识点</view>
-      </view>
-      <view class="stat-card">
-        <view class="stat-num">{{ accuracy }}<text class="stat-unit">%</text></view>
-        <view class="stat-label">答题正确率（共 {{ stats.total_answered }} 次）</view>
-      </view>
-    </view>
     </FadeIn>
 
     <FadeIn :trigger="pageTick" :delay="280">
-    <!-- 入口 -->
-    <view class="card entries">
-      <view class="list-item" hover-class="list-item-hover" @tap="goHome">
-        <view class="icon-box"><wd-icon name="books" size="32rpx" color="#0f766e" /></view>
-        <view class="li-main">
-          <view class="entry-name">我的课程</view>
-          <view class="entry-sub">{{ (stats.courses || []).length }} 门课程 · {{ totalDocuments }} 个文档</view>
+      <!-- 入口 -->
+      <view class="card card-flat entries">
+        <view class="list-item" hover-class="list-item-hover" @tap="goHome">
+          <view class="icon-box"><wd-icon name="books" size="32rpx" color="#4f46e5" /></view>
+          <view class="li-main">
+            <view class="entry-name">我的课程</view>
+            <view class="entry-sub">{{ (stats.courses || []).length }} 门课程 · {{ totalDocuments }} 个文档</view>
+          </view>
+          <wd-icon name="chevron-right" size="28rpx" color="#9ca3af" />
         </view>
-        <wd-icon name="chevron-right" size="28rpx" color="#b6c4c3" />
-      </view>
 
-      <view class="list-item" hover-class="list-item-hover" @tap="goReview">
-        <view class="icon-box"><wd-icon name="calendar" size="32rpx" color="#0f766e" /></view>
-        <view class="li-main">
-          <view class="entry-name">今日复习</view>
-          <view class="entry-sub">待复习 {{ stats.today_review_count || 0 }} 项</view>
+        <view class="list-item" hover-class="list-item-hover" @tap="goReview">
+          <view class="icon-box icon-box-success"><wd-icon name="calendar" size="32rpx" color="#047857" /></view>
+          <view class="li-main">
+            <view class="entry-name">今日复习</view>
+            <view class="entry-sub">待复习 {{ stats.today_review_count || 0 }} 项</view>
+          </view>
+          <wd-icon name="chevron-right" size="28rpx" color="#9ca3af" />
         </view>
-        <wd-icon name="chevron-right" size="28rpx" color="#b6c4c3" />
-      </view>
 
-      <view class="list-item" hover-class="list-item-hover" @tap="goMistakes">
-        <view class="icon-box icon-box-accent"><wd-icon name="list" size="30rpx" color="#ea580c" /></view>
-        <view class="li-main">
-          <view class="entry-name">错题本</view>
-          <view class="entry-sub">按题型筛选，支持重练与移除</view>
+        <view class="list-item" hover-class="list-item-hover" @tap="goMistakes">
+          <view class="icon-box icon-box-warning"><wd-icon name="list" size="30rpx" color="#b45309" /></view>
+          <view class="li-main">
+            <view class="entry-name">错题本</view>
+            <view class="entry-sub">按题型筛选，支持重练与移除</view>
+          </view>
+          <wd-icon name="chevron-right" size="28rpx" color="#9ca3af" />
         </view>
-        <wd-icon name="chevron-right" size="28rpx" color="#b6c4c3" />
-      </view>
 
-      <view class="list-item" hover-class="list-item-hover" @tap="goSocial">
-        <view class="icon-box"><wd-icon name="user" size="32rpx" color="#0f766e" /></view>
-        <view class="li-main">
-          <view class="entry-name">好友与排行榜</view>
-          <view class="entry-sub">{{ stats.points }} 积分 · 添加好友一起比排名</view>
+        <view class="list-item" hover-class="list-item-hover" @tap="goSaved">
+          <view class="icon-box icon-box-warning"><wd-icon name="star" size="32rpx" color="#d97706" /></view>
+          <view class="li-main">
+            <view class="entry-name">收藏与知识检索</view>
+            <view class="entry-sub">已收藏 {{ stats.favorite_count || 0 }} 个知识点 · 支持跨课程搜索</view>
+          </view>
+          <wd-icon name="chevron-right" size="28rpx" color="#9ca3af" />
         </view>
-        <wd-icon name="chevron-right" size="28rpx" color="#b6c4c3" />
+
+        <view class="list-item" hover-class="list-item-hover" @tap="goStudyTools">
+          <view class="icon-box"><wd-icon name="edit" size="32rpx" color="#4f46e5" /></view>
+          <view class="li-main">
+            <view class="entry-name">学习工具箱</view>
+            <view class="entry-sub">记忆卡片 · 思维导图 · 模拟考 · 专注计时</view>
+          </view>
+          <wd-icon name="chevron-right" size="28rpx" color="#9ca3af" />
+        </view>
+
+        <view class="list-item" hover-class="list-item-hover" @tap="goReport">
+          <view class="icon-box icon-box-success"><wd-icon name="chart" size="32rpx" color="#047857" /></view>
+          <view class="li-main">
+            <view class="entry-name">学情报告</view>
+            <view class="entry-sub">查看正确率趋势、薄弱知识点与复习统计</view>
+          </view>
+          <wd-icon name="chevron-right" size="28rpx" color="#9ca3af" />
+        </view>
+
+        <view class="list-item" hover-class="list-item-hover" @tap="goSocial">
+          <view class="icon-box icon-box-accent"><wd-icon name="user" size="32rpx" color="#7c3aed" /></view>
+          <view class="li-main">
+            <view class="entry-name">好友与排行榜</view>
+            <view class="entry-sub">{{ stats.points }} 积分 · 添加好友一起比排名</view>
+          </view>
+          <wd-icon name="chevron-right" size="28rpx" color="#9ca3af" />
+        </view>
       </view>
-    </view>
     </FadeIn>
 
     <!-- 偏好设置（本地） -->
     <FadeIn :trigger="pageTick" :delay="340">
-    <view class="card prefs">
-      <view class="pref-row">
-        <view class="pref-main">
-          <view class="pref-name">复习提醒</view>
-          <view class="pref-sub">
-            {{ remindOn ? `已开启，剩余 ${(notify && notify.quota) || 0} 次` : '一次性订阅，每次提醒需重新授权' }}
+      <view class="section-head">
+        <text class="section-title">偏好设置</text>
+      </view>
+      <view class="card card-flat prefs">
+        <view class="pref-row">
+          <view class="pref-main">
+            <view class="pref-name">复习提醒</view>
+            <view class="pref-sub">
+              {{ remindOn ? `已开启，剩余 ${(notify && notify.quota) || 0} 次` : '一次性订阅，每次提醒需重新授权' }}
+            </view>
           </view>
+          <ToggleSwitch :model-value="remindOn" :disabled="remindBusy" @change="onRemindChange" />
         </view>
-        <ToggleSwitch :model-value="remindOn" :disabled="remindBusy" @change="onRemindChange" />
-      </view>
-      <view class="pref-row">
-        <view class="pref-main">
-          <view class="pref-name">入场动效</view>
-          <view class="pref-sub">关闭后内容直接呈现，不做渐入</view>
+        <view class="pref-row">
+          <view class="pref-main">
+            <view class="pref-name">入场动效</view>
+            <view class="pref-sub">关闭后内容直接呈现，不做渐入</view>
+          </view>
+          <ToggleSwitch v-model="motionOn" />
         </view>
-        <ToggleSwitch v-model="motionOn" />
       </view>
-    </view>
     </FadeIn>
 
     <!-- 课程进度 -->
@@ -311,18 +350,19 @@ function logout() {
       <view class="section-head">
         <text class="section-title">课程进度</text>
       </view>
-      <view class="card entries">
+      <view class="card card-flat entries">
         <view
           v-for="item in stats.courses"
           :key="item.course_id"
           class="list-item"
+          hover-class="list-item-hover"
           @tap="goCourse(item.course_id)"
         >
           <view class="li-main">
             <view class="entry-name ellipsis">{{ item.name }}</view>
             <view class="entry-sub">{{ item.document_count }} 个文档 · {{ item.knowledge_count }} 个知识点</view>
           </view>
-          <wd-icon name="chevron-right" size="28rpx" color="#b6c4c3" />
+          <wd-icon name="chevron-right" size="28rpx" color="#9ca3af" />
         </view>
       </view>
     </template>
@@ -333,71 +373,96 @@ function logout() {
 </template>
 
 <style scoped lang="scss">
+/* ---------- 用户卡 ---------- */
 .user-card {
-  padding: 30rpx 28rpx;
+  padding: $sp-4;
+}
+.stat-card.is-tap:active {
+  transform: scale(0.985);
+  background: $bg-muted;
 }
 .avatar-lg {
   width: 112rpx;
   height: 112rpx;
-  border-radius: 999rpx;
-  background: linear-gradient(135deg, #0f766e, #115e59);
-  color: #fff;
-  font-size: 44rpx;
+  border-radius: $radius-pill;
+  background: linear-gradient(135deg, $primary, $primary-strong);
+  color: $text-inverse;
+  font-size: $fs-h1;
   font-weight: 700;
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  box-shadow: 0 0 0 6rpx $primary-lighter, 0 8rpx 20rpx rgba(79, 70, 229, 0.26);
 }
 .user-main {
-  margin-left: 20rpx;
+  margin-left: $sp-3;
   min-width: 0;
 }
 .user-name {
-  font-size: 36rpx;
+  font-size: $fs-h2;
   font-weight: 700;
-  color: #134e4a;
+  color: $text-main;
+  letter-spacing: -0.5rpx;
 }
 .user-sub {
-  margin-top: 8rpx;
-  font-size: 23rpx;
-  color: #64748b;
+  margin-top: 6rpx;
+  font-size: $fs-caption;
+  color: $text-muted;
 }
-.user-points { margin-top: 12rpx; }
+.user-points { margin-top: $sp-2; }
 .checkin {
   flex-shrink: 0;
-  padding: 0 28rpx;
-  height: 64rpx;
-  line-height: 64rpx;
-  border-radius: 999rpx;
-  background: #0f766e;
-  color: #fff;
-  font-size: 24rpx;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 $sp-3;
+  height: 68rpx;
+  border-radius: $radius-pill;
+  background: $primary;
+  color: $text-inverse;
+  font-size: $fs-small;
   font-weight: 600;
+  box-shadow: 0 6rpx 16rpx rgba(79, 70, 229, 0.26);
+  transition: transform $dur-instant $ease-out, background-color $dur-fast $ease-out;
 }
+.checkin:active { transform: scale(0.95); }
 .checkin.done {
-  background: #e6f7f3;
-  color: #0f766e;
+  background: $primary-light;
+  color: $primary;
+  box-shadow: none;
 }
 .stat-unit {
-  font-size: 26rpx;
+  font-size: $fs-title;
   font-weight: 600;
   margin-left: 2rpx;
 }
+
+/* ---------- 入口列表 ---------- */
 .entries {
-  padding: 4rpx 28rpx;
+  padding: $sp-1 $sp-4;
+}
+.entry-name {
+  font-size: $fs-body;
+  font-weight: 600;
+  color: $text-main;
+}
+.entry-sub {
+  margin-top: 4rpx;
+  font-size: $fs-caption;
+  color: $text-muted;
 }
 
-/* 偏好设置：两行开关 */
+/* ---------- 偏好设置：两行开关 ---------- */
 .prefs {
-  padding: 8rpx 28rpx;
+  padding: $sp-1 $sp-4;
 }
 .pref-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 22rpx 0;
-  border-bottom: 1rpx solid $border;
+  padding: $sp-3 0;
+  border-bottom: 1rpx solid $border-light;
 }
 .pref-row:last-child {
   border-bottom: none;
@@ -405,32 +470,29 @@ function logout() {
 .pref-main {
   flex: 1;
   min-width: 0;
-  padding-right: 20rpx;
+  padding-right: $sp-3;
 }
 .pref-name {
-  font-size: 28rpx;
+  font-size: $fs-body;
   font-weight: 600;
   color: $text-main;
   margin-bottom: 4rpx;
 }
 .pref-sub {
-  font-size: 22rpx;
+  font-size: $fs-caption;
   color: $text-muted;
+  line-height: 1.5;
 }
-.entry-name {
-  font-size: 28rpx;
-  font-weight: 600;
-  color: #134e4a;
-}
-.entry-sub {
-  margin-top: 4rpx;
-  font-size: 21rpx;
-  color: #94a3b8;
-}
+
 .foot {
   text-align: center;
-  font-size: 20rpx;
-  color: #b6c4c3;
-  padding: 8rpx 0 24rpx;
+  font-size: $fs-caption;
+  color: $text-faint;
+  padding: $sp-1 0 $sp-3;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .checkin { transition-duration: 1ms; }
+  .checkin:active { transform: none; }
 }
 </style>

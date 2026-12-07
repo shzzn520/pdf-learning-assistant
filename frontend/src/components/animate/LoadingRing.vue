@@ -36,7 +36,7 @@ withDefaults(
 <style scoped lang="scss">
 .ring {
   border-style: solid;
-  border-color: #DCEDEA;
+  border-color: $border;
   border-top-color: $primary;
   border-radius: 50%;
   animation: ring-spin 0.8s linear infinite;

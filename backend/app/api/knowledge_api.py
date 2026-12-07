@@ -1,6 +1,6 @@
 """知识点接口：列表、收藏、提问。"""
 
-from flask import Blueprint
+from flask import Blueprint, request
 
 from ..schemas import AskIn
 from ..security import current_user, login_required
@@ -8,6 +8,23 @@ from ..services import knowledge_service
 from .utils import json_body, ok
 
 bp = Blueprint("knowledge", __name__)
+
+
+@bp.get("/knowledge/favorites")
+@login_required
+def list_favorites():
+    """GET /knowledge/favorites  列出当前用户收藏的全部知识点"""
+    user = current_user()
+    return ok(knowledge_service.list_favorites(user.id))
+
+
+@bp.get("/knowledge/search")
+@login_required
+def search_knowledge():
+    """GET /knowledge/search?q=关键词  跨课程检索知识点"""
+    user = current_user()
+    q = (request.args.get("q") or "").strip()
+    return ok(knowledge_service.search(user.id, q))
 
 
 @bp.get("/documents/<int:document_id>/knowledge")

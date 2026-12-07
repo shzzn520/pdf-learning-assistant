@@ -95,7 +95,7 @@ async function rate(rating: FlashcardRating): Promise<void> {
       </view>
     </template>
     <view v-else-if="data?.total" class="card finished">
-      <view class="finished-mark"><wd-icon name="check-circle-filled" size="58rpx" color="#0f766e" /></view>
+      <view class="finished-mark"><wd-icon name="check-circle-filled" size="58rpx" color="#4f46e5" /></view>
       <view class="finished-title">今天的卡片复习完成</view>
       <view class="finished-copy">课程中共有 {{ data.total }} 张卡片，稍后到期的卡片会在下一轮出现。</view>
       <button class="btn btn-secondary btn-block mt16" @tap="load">刷新卡片</button>
@@ -119,7 +119,7 @@ async function rate(rating: FlashcardRating): Promise<void> {
 .flashcard {
   min-height: 480rpx; padding: 40rpx 34rpx; display: flex; flex-direction: column;
   justify-content: center; align-items: center; text-align: center;
-  border: 1rpx solid #99f6e4; border-radius: 28rpx; background: #ecfdf5;
+  border: 1rpx solid #c7d2fe; border-radius: 28rpx; background: #eef2ff;
   box-shadow: 0 12rpx 24rpx rgba(15, 118, 110, 0.1);
 }
 .flashcard.flipped { border-color: #bfdbfe; background: #eff6ff; }

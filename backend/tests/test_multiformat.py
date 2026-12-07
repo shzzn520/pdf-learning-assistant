@@ -256,8 +256,18 @@ def test_pdf_still_supported(client, auth):
     assert body["data"]["status"] == "parsed"
 
 
-def test_blank_pdf_reports_ocr_failure(client, auth):
-    """完全空白的 PDF（无文字层也识别不出内容）应解析失败并给出原因。"""
+def test_blank_pdf_reports_ocr_failure(client, auth, monkeypatch):
+    """完全空白的 PDF（无文字层也识别不出内容）应解析失败并给出原因。
+
+    真实视觉模型对空白页会返回「（图片中无可识别的文字）」这类说明文本，
+    用桩固定该行为：既覆盖占位文案不能算有效内容的回归，也不依赖外部服务。
+    """
+    from app.services import ai_service
+
+    monkeypatch.setattr(
+        ai_service, "vision_ocr",
+        lambda image_bytes, describe_visual=False: "（图片中无可识别的文字）",
+    )
     cid = _course_id(client, auth)
     resp = upload_file(client, auth, cid, make_blank_pdf(1), "blank.pdf")
     body = resp.get_json()

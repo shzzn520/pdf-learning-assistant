@@ -10,9 +10,9 @@ const props = defineProps({
   duration: { type: Number, default: 4 }, // 秒（源自 duration=4）
   thickness: { type: Number, default: 2 }, // rpx 描边宽度
   radius: { type: Number, default: 20 }, // rpx 圆角
-  color: { type: String, default: '#2dd4bf' }, // 流光主色
-  glowColor: { type: String, default: '#0f766e' }, // 光晕辅色
-  surface: { type: String, default: '#0f766e' }, // 表面底色
+  color: { type: String, default: '#a5b4fc' }, // 流光主色
+  glowColor: { type: String, default: '#4f46e5' }, // 光晕辅色
+  surface: { type: String, default: '#4f46e5' }, // 表面底色
   track: { type: String, default: 'rgba(255,255,255,0.18)' } // 静态描边
 })
 </script>
