@@ -178,3 +178,42 @@ class TestChatUnread:
             headers=auth,
         )
         assert client.get("/api/v1/chat/unread", headers=auth).get_json()["data"]["unread"] == 0
+
+
+class TestChatReadStatus:
+    """已读状态：发出方能看到对方是否已读。"""
+
+    def test_outgoing_message_is_unread_until_peer_reads(self, client, auth, other_auth):
+        _, peer = _make_friends(client, auth, other_auth)
+        sent = client.post(
+            "/api/v1/chat/messages",
+            json={"peer_id": peer.id, "content": "已读回执测试"},
+            headers=auth,
+        ).get_json()["data"]
+        assert sent["is_read"] is False  # 刚发出，对方尚未读取
+        conv_id = sent["conversation_id"]
+
+        mine_before = client.get(
+            f"/api/v1/chat/messages/{conv_id}", headers=auth
+        ).get_json()["data"]["messages"]
+        assert mine_before[-1]["is_read"] is False
+
+        client.get(f"/api/v1/chat/messages/{conv_id}", headers=other_auth)
+
+        mine_after = client.get(
+            f"/api/v1/chat/messages/{conv_id}", headers=auth
+        ).get_json()["data"]["messages"]
+        assert mine_after[-1]["is_read"] is True
+
+    def test_incoming_message_is_read_on_fetch(self, client, auth, other_auth):
+        _, peer = _make_friends(client, auth, other_auth)
+        sent = client.post(
+            "/api/v1/chat/messages",
+            json={"peer_id": peer.id, "content": "对方发来的"},
+            headers=auth,
+        ).get_json()["data"]
+        msgs = client.get(
+            f"/api/v1/chat/messages/{sent['conversation_id']}", headers=other_auth
+        ).get_json()["data"]["messages"]
+        assert msgs[0]["is_mine"] is False
+        assert msgs[0]["is_read"] is True  # 接收方拉取即已读

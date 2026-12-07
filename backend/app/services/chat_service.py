@@ -77,12 +77,18 @@ def _ensure_conversation(user_id: int, peer_id: int) -> ChatConversation:
 
 
 def _message_view(msg: ChatMessage, mine: bool) -> dict:
+    """消息视图：is_read 表示对方是否已读到这条消息。
+
+    注意：list_messages 必须先构造视图，再清空 reader_id，
+    否则本次刚标记已读的消息会被误判为「发出时已读」。
+    """
     return {
         "id": msg.id,
         "conversation_id": msg.conversation_id,
         "sender_id": msg.sender_id,
         "content": msg.content,
         "is_mine": bool(mine),
+        "is_read": True if not mine else msg.reader_id is None,
         "created_at": msg.created_at.isoformat() if msg.created_at else None,
     }
 
