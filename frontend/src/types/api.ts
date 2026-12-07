@@ -513,6 +513,8 @@ export interface ChatMessage {
   sender_id: number
   content: string
   is_mine: boolean
+  /** 自己发出的消息：对方是否已读；旧后端可能不返回 */
+  is_read?: boolean
   created_at: string | null
 }
 
@@ -520,4 +522,25 @@ export interface ChatMessage {
 export interface ChatHistory {
   conversation_id: number
   messages: ChatMessage[]
+}
+
+/* ---------------- 新增增强：收藏/检索、导出讲义、错题变式 ---------------- */
+
+export interface SavedKnowledgePoint extends KnowledgePoint {
+  course_id: number
+  course_name: string
+  document_name: string
+  file_format: string
+}
+
+export interface DocumentExportResult {
+  document_id: number
+  filename: string
+  markdown: string
+}
+
+export interface MistakeVariantResult {
+  source_question_id: number
+  knowledge_point_id: number
+  question: Question
 }

@@ -11,6 +11,7 @@
 import { computed, onUnmounted, ref } from 'vue'
 import { onHide, onLoad, onShow } from '@dcloudio/uni-app'
 import { chatApi } from '../../api/index'
+import { parseUTC } from '../../utils/format'
 import type { ChatMessage, ChatPeer } from '../../types/api'
 
 const peer = ref<ChatPeer>({ user_id: 0, nickname: '好友', avatar_url: null })
@@ -28,10 +29,14 @@ let fetching = false
 /** 按时间升序展示：自己靠右，对方靠左 */
 const sorted = computed(() => messages.value)
 
+/**
+ * 消息时间展示：后端返回的是不带时区的 UTC 字符串（如 2026-12-07T06:46:00）。
+ * 直接 new Date(iso) 会按本地时间解析，导致东八区整体少 8 小时；
+ * 统一走 parseUTC 补 Z 后再用本地 getters 格式化。
+ */
 function formatTime(iso: string | null): string {
-  if (!iso) return ''
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return ''
+  const d = parseUTC(iso) // 空值/非法值返回 null
+  if (!d) return ''
   const pad = (n: number) => String(n).padStart(2, '0')
   return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
@@ -155,7 +160,13 @@ onUnmounted(() => {
         </view>
         <view class="bubble-wrap">
           <view class="bubble">{{ item.content }}</view>
-          <view class="msg-time">{{ formatTime(item.created_at) }}</view>
+          <view class="msg-time">
+            {{ formatTime(item.created_at) }}
+            <!-- 仅自己发出的消息显示已读状态；字段缺失按未读处理 -->
+            <text v-if="item.is_mine" class="read-state" :class="{ read: !!item.is_read }">
+              {{ item.is_read ? '已读' : '未读' }}
+            </text>
+          </view>
         </view>
         <view v-if="item.is_mine" class="avatar avatar-sm mine-avatar">
           {{ '我'.slice(0, 1) }}
@@ -244,6 +255,12 @@ onUnmounted(() => {
   font-size: 20rpx;
   color: $text-muted;
 }
+/* 已读状态：未读灰色，已读主色，和抖音的气泡状态位置一致 */
+.read-state {
+  margin-left: 12rpx;
+  color: $text-muted;
+}
+.read-state.read { color: $primary; }
 
 .avatar {
   flex-shrink: 0;
