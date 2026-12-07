@@ -24,6 +24,7 @@ backend/demo.db 被 e2e_smoke、联调脚本反复写入后会残留几十个测
     python tools/clean_test_users.py --dry-run    # 只看会删什么
     python tools/clean_test_users.py --yes        # 实际执行
     python tools/clean_test_users.py --yes --keep 答辩演示,同组同学
+    python tools/clean_test_users.py --yes --purge-orphans   # 一并清理孤儿记录
 """
 
 import argparse
@@ -56,6 +57,8 @@ CASCADE_TABLES = (
     ("tutor_sessions", "user_id"),
     ("document_notes", "user_id"),
     ("favorites", "user_id"),
+    ("flashcards", "user_id"),
+    ("mock_exams", "user_id"),
 )
 
 # 聊天模块的表需要按「会话」处理，单独一段：
@@ -67,9 +70,10 @@ CHAT_CONVERSATION_TABLES = (
     ("chat_messages", ("sender_id", "reader_id")),
 )
 
-# 这些表不按 user_id 关联，需按知识点/题目归属间接清理
-KNOWLEDGE_CASCADE = ("document_notes", "favorites", "flashcards", "questions")
-COURSE_CASCADE = ("courses", "documents", "knowledge_points")
+# 课程关系链没有 user_id 列，必须逐级取主键：courses.user_id → documents.course_id
+# → knowledge_points.document_id → questions/flashcards/favorites.knowledge_point_id。
+# 这些表不适合放进 CASCADE_TABLES：若直接拿用户 ID 去匹配 course_id，
+# 会把「用户 ID 空间」当成「课程 ID 空间」，从而误删其它账号的文档。
 
 
 def table_columns(cur: sqlite3.Cursor, table: str) -> list:
@@ -186,7 +190,176 @@ def purge_chat_rows(cur: sqlite3.Cursor, user_ids: list) -> None:
         cur.execute(f"DELETE FROM chat_conversations WHERE id IN ({cm})", conv_ids)
 
 
-def clean(keep_names: set, dry_run: bool, do_backup: bool) -> int:
+def purge_course_chain(cur: sqlite3.Cursor, user_ids: list) -> tuple:
+    """按「课程 → 文档 → 知识点 → 题目/卡片」关系链清理，返回 (计数, 提示列表)。
+
+    这些表没有 user_id 列（documents 只有 course_id，knowledge_points 只有
+    document_id），必须逐级取主键后再删。删除顺序自底向上：先删从属数据，
+    再删被引用的主表，避免中途留下悬空引用。
+
+    对仍被「保留用户」引用的知识点/题目主动让路：宁可留下少量孤儿，
+    也不能删掉用户自己的卡片、收藏、复习任务或答题记录。
+    """
+    marks = ",".join("?" * len(user_ids))
+    counts: dict = {}
+    notes: list = []
+
+    # 1) 逐级取主键
+    course_ids = [r[0] for r in cur.execute(
+        f"SELECT id FROM courses WHERE user_id IN ({marks})", user_ids)]
+    if not course_ids:
+        return counts, notes
+    cm = ",".join("?" * len(course_ids))
+    doc_ids = [r[0] for r in cur.execute(
+        f"SELECT id FROM documents WHERE course_id IN ({cm})", course_ids)]
+    kp_ids = []
+    if doc_ids:
+        dm = ",".join("?" * len(doc_ids))
+        kp_ids = [r[0] for r in cur.execute(
+            f"SELECT id FROM knowledge_points WHERE document_id IN ({dm})", doc_ids)]
+
+    # 2) 文档从属：笔记 → 文档
+    if doc_ids:
+        dm = ",".join("?" * len(doc_ids))
+        if "document_id" in table_columns(cur, "document_notes"):
+            cur.execute(f"DELETE FROM document_notes WHERE document_id IN ({dm})", doc_ids)
+        cur.execute(f"DELETE FROM documents WHERE id IN ({dm})", doc_ids)
+        counts["documents"] = len(doc_ids)
+
+    # 3) 知识点从属：题目 / 卡片 / 收藏 / 题库标签
+    if kp_ids:
+        km = ",".join("?" * len(kp_ids))
+        # 仍被保留用户引用（卡片、收藏、复习任务）的知识点不删
+        protected = set()
+        for table in ("flashcards", "favorites", "review_tasks"):
+            try:
+                cols = table_columns(cur, table)
+            except sqlite3.Error:
+                continue
+            if "knowledge_point_id" in cols:
+                protected.update(r[0] for r in cur.execute(
+                    f"SELECT knowledge_point_id FROM {table} "
+                    f"WHERE knowledge_point_id IN ({km})", kp_ids))
+
+        # 题目被答题记录或模拟考引用时保留，否则删题会让引用方悬空
+        cur.execute(
+            f"DELETE FROM questions WHERE knowledge_point_id IN ({km}) "
+            f"AND id NOT IN (SELECT question_id FROM answer_records) "
+            f"AND id NOT IN (SELECT question_id FROM mock_exam_items)",
+            kp_ids,
+        )
+        for table in ("flashcards", "favorites", "exam_question_tags"):
+            try:
+                cols = table_columns(cur, table)
+            except sqlite3.Error:
+                continue
+            if "knowledge_point_id" in cols:
+                cur.execute(f"DELETE FROM {table} WHERE knowledge_point_id IN ({km})", kp_ids)
+
+        # 题目被保留的知识点同样不能删，否则题目成为孤儿
+        leftover = {r[0] for r in cur.execute(
+            f"SELECT DISTINCT knowledge_point_id FROM questions "
+            f"WHERE knowledge_point_id IN ({km})", kp_ids)}
+        deletable_kp = [k for k in kp_ids if k not in protected and k not in leftover]
+        if deletable_kp:
+            km2 = ",".join("?" * len(deletable_kp))
+            cur.execute(f"DELETE FROM knowledge_points WHERE id IN ({km2})", deletable_kp)
+        counts["knowledge_points"] = len(deletable_kp)
+        skipped = len(kp_ids) - len(deletable_kp)
+        if skipped:
+            notes.append(f"{skipped} 个知识点因被保留用户的卡片/收藏/复习或题目引用而跳过")
+
+    # 4) 最后删课程本体（此时文档已删，不会留下子记录）
+    cur.execute(f"DELETE FROM courses WHERE id IN ({cm})", course_ids)
+    counts["courses"] = len(course_ids)
+    return counts, notes
+
+
+def count_orphans(cur: sqlite3.Cursor) -> tuple:
+    """返回 (孤儿文档数, 孤儿知识点数)，供 dry-run 报告。"""
+    n_doc = cur.execute(
+        "SELECT COUNT(*) FROM documents "
+        "WHERE course_id NOT IN (SELECT id FROM courses)").fetchone()[0]
+    n_kp = cur.execute(
+        "SELECT COUNT(*) FROM knowledge_points "
+        "WHERE document_id NOT IN (SELECT id FROM documents)").fetchone()[0]
+    return n_doc, n_kp
+
+
+def purge_orphans(cur: sqlite3.Cursor) -> tuple:
+    """清理关系链上的孤儿记录，返回 (计数, 提示列表)。
+
+    旧版脚本曾把用户 ID 当 course_id 匹配，误删课程与文档，留下
+    「文档指向已删课程」「知识点指向已删文档」的悬空数据。这类记录不属于
+    任何账号，却会污染统计与列表接口，需要单独兜底清理。
+
+    顺序：先删孤儿文档及其知识点/题目，再删剩余孤儿知识点；被答题记录、
+    卡片、收藏、复习任务引用的题目/知识点一律保留，避免二次破坏用户数据。
+    """
+    counts = {"orphan_documents": 0, "orphan_knowledge_points": 0, "orphan_questions": 0}
+    notes: list = []
+
+    def _delete_kp_chain(kp_ids: list) -> None:
+        """删知识点下的题目与从属记录，保留仍被引用的部分。"""
+        if not kp_ids:
+            return
+        km = ",".join("?" * len(kp_ids))
+        cur.execute(
+            f"DELETE FROM questions WHERE knowledge_point_id IN ({km}) "
+            f"AND id NOT IN (SELECT question_id FROM answer_records) "
+            f"AND id NOT IN (SELECT question_id FROM mock_exam_items)",
+            kp_ids,
+        )
+        counts["orphan_questions"] += cur.rowcount
+        for table in ("flashcards", "favorites", "exam_question_tags"):
+            try:
+                cols = table_columns(cur, table)
+            except sqlite3.Error:
+                continue
+            if "knowledge_point_id" in cols:
+                cur.execute(f"DELETE FROM {table} WHERE knowledge_point_id IN ({km})", kp_ids)
+
+        kept = {r[0] for r in cur.execute(
+            f"SELECT DISTINCT knowledge_point_id FROM questions "
+            f"WHERE knowledge_point_id IN ({km})", kp_ids)}
+        for table in ("review_tasks", "flashcards", "favorites"):
+            try:
+                cols = table_columns(cur, table)
+            except sqlite3.Error:
+                continue
+            if "knowledge_point_id" in cols:
+                kept |= {r[0] for r in cur.execute(
+                    f"SELECT knowledge_point_id FROM {table} "
+                    f"WHERE knowledge_point_id IN ({km})", kp_ids)}
+        deletable = [k for k in kp_ids if k not in kept]
+        if deletable:
+            km2 = ",".join("?" * len(deletable))
+            cur.execute(f"DELETE FROM knowledge_points WHERE id IN ({km2})", deletable)
+            counts["orphan_knowledge_points"] += len(deletable)
+        if len(deletable) < len(kp_ids):
+            notes.append(f"{len(kp_ids) - len(deletable)} 个孤儿知识点因仍被引用而保留")
+
+    # 1) 孤儿文档：课程已不存在，连同其知识点一起清
+    orphan_docs = [r[0] for r in cur.execute(
+        "SELECT id FROM documents WHERE course_id NOT IN (SELECT id FROM courses)")]
+    if orphan_docs:
+        dm = ",".join("?" * len(orphan_docs))
+        kp_of_docs = [r[0] for r in cur.execute(
+            f"SELECT id FROM knowledge_points WHERE document_id IN ({dm})", orphan_docs)]
+        _delete_kp_chain(kp_of_docs)
+        if "document_id" in table_columns(cur, "document_notes"):
+            cur.execute(f"DELETE FROM document_notes WHERE document_id IN ({dm})", orphan_docs)
+        cur.execute(f"DELETE FROM documents WHERE id IN ({dm})", orphan_docs)
+        counts["orphan_documents"] += len(orphan_docs)
+
+    # 2) 剩余孤儿知识点：父文档不存在
+    orphan_kps = [r[0] for r in cur.execute(
+        "SELECT id FROM knowledge_points WHERE document_id NOT IN (SELECT id FROM documents)")]
+    _delete_kp_chain(orphan_kps)
+    return counts, notes
+
+
+def clean(keep_names: set, dry_run: bool, do_backup: bool, purge_orphan: bool = False) -> int:
     if not DB_PATH.exists():
         print(f"[error] 数据库不存在：{DB_PATH}")
         return 1
@@ -205,8 +378,32 @@ def clean(keep_names: set, dry_run: bool, do_backup: bool) -> int:
             print(f"        id={uid:<4} nickname={nick}")
 
     if not targets:
-        print("[done] 无需清理。")
+        # 没有待删账号，但可能仍有历史遗留的孤儿记录需要兜底清理
+        if not purge_orphan:
+            print("[done] 无需清理。")
+            conn.close()
+            return 0
+        n_doc, n_kp = count_orphans(cur)
+        if dry_run:
+            print(f"[dry-run] 孤儿文档 {n_doc} 个、孤儿知识点 {n_kp} 个将被清理")
+            print("[dry-run] 未做任何修改。加 --yes 执行实际清理。")
+            conn.close()
+            return 0
+        if do_backup:
+            print(f"[backup] 已备份 → {backup_db()}")
+        orphan_counts, orphan_notes = purge_orphans(cur)
+        print("[clean] 孤儿清理：" + "，".join(
+            f"{k} {v}" for k, v in orphan_counts.items()))
+        for note in orphan_notes:
+            print(f"[warn] {note}")
+        conn.commit()
+        left_doc, left_kp = count_orphans(cur)
+        if left_doc or left_kp:
+            print(f"[warn] 仍有孤儿：文档 {left_doc}、知识点 {left_kp}（多因被引用而保留）")
+        else:
+            print("[verify] 无孤儿记录。")
         conn.close()
+        print("[done] 孤儿清理完成，未删除任何账号。")
         return 0
 
     user_ids = [t[0] for t in targets]
@@ -218,6 +415,9 @@ def clean(keep_names: set, dry_run: bool, do_backup: bool) -> int:
             print(f"        {key}: {n} 行")
 
     if dry_run:
+        if purge_orphan:
+            n_doc, n_kp = count_orphans(cur)
+            print(f"[dry-run] 孤儿文档 {n_doc} 个、孤儿知识点 {n_kp} 个将被清理")
         print("[dry-run] 未做任何修改。加 --yes 执行实际清理。")
         conn.close()
         return 0
@@ -228,7 +428,17 @@ def clean(keep_names: set, dry_run: bool, do_backup: bool) -> int:
 
     marks = ",".join("?" * len(user_ids))
 
-    # 1) 删直接引用 users 的表
+    # 1) 模拟考子表：mock_exam_items 通过 exam_id 关联，必须先于 mock_exams 删除
+    try:
+        exam_ids = [r[0] for r in cur.execute(
+            f"SELECT id FROM mock_exams WHERE user_id IN ({marks})", user_ids)]
+        if exam_ids:
+            em = ",".join("?" * len(exam_ids))
+            cur.execute(f"DELETE FROM mock_exam_items WHERE exam_id IN ({em})", exam_ids)
+    except sqlite3.Error:
+        pass
+
+    # 2) 删直接引用 users 的表（含 flashcards、mock_exams）
     for table, col in CASCADE_TABLES:
         try:
             cols = table_columns(cur, table)
@@ -238,45 +448,28 @@ def clean(keep_names: set, dry_run: bool, do_backup: bool) -> int:
             continue
         cur.execute(f"DELETE FROM {table} WHERE {col} IN ({marks})", user_ids)
 
-    # 2) 删归属于这些用户的知识点/题目下的从属数据
-    kp_ids = []
-    try:
-        kp_cols = table_columns(cur, "knowledge_points")
-        for owner in ("user_id", "course_id"):
-            if owner in kp_cols:
-                rows = cur.execute(
-                    f"SELECT id FROM knowledge_points WHERE {owner} IN ({marks})", user_ids
-                ).fetchall()
-                kp_ids.extend(r[0] for r in rows)
-    except sqlite3.Error:
-        pass
-
-    if kp_ids:
-        km = ",".join("?" * len(kp_ids))
-        for table in KNOWLEDGE_CASCADE:
-            try:
-                cols = table_columns(cur, table)
-            except sqlite3.Error:
-                continue
-            for col in ("knowledge_id",):
-                if col in cols:
-                    cur.execute(f"DELETE FROM {table} WHERE {col} IN ({km})", kp_ids)
-
-    # 3) 删课程 / 文档 / 知识点主表
-    for table in COURSE_CASCADE:
-        try:
-            cols = table_columns(cur, table)
-        except sqlite3.Error:
-            continue
-        for col in ("user_id", "course_id"):
-            if col in cols:
-                cur.execute(f"DELETE FROM {table} WHERE {col} IN ({marks})", user_ids)
+    # 3) 课程关系链：courses → documents → knowledge_points → questions/卡片
+    #    不能拿用户 ID 去匹配 course_id / document_id，主键空间混用会误删他人数据
+    chain_counts, chain_notes = purge_course_chain(cur, user_ids)
+    if chain_counts:
+        print("[clean] 关系链删除：" + "，".join(
+            f"{k} {v}" for k, v in chain_counts.items()))
+    for note in chain_notes:
+        print(f"[warn] {note}")
 
     # 3.5) 删聊天消息与会话（必须在删 users 之前，否则留下悬空外键）
     purge_chat_rows(cur, user_ids)
 
     # 4) 最后删用户本体
     cur.execute(f"DELETE FROM users WHERE id IN ({marks})", user_ids)
+
+    # 4.5) 兜底：清理历史遗留的孤儿文档/知识点（旧版脚本误删产生）
+    if purge_orphan:
+        orphan_counts, orphan_notes = purge_orphans(cur)
+        print("[clean] 孤儿清理：" + "，".join(
+            f"{k} {v}" for k, v in orphan_counts.items()))
+        for note in orphan_notes:
+            print(f"[warn] {note}")
 
     conn.commit()
 
@@ -299,7 +492,34 @@ def clean(keep_names: set, dry_run: bool, do_backup: bool) -> int:
             f"WHERE t.{col} IS NOT NULL AND u.id IS NULL"
         ).fetchone()[0]
         if n:
-            dangling.append(f"{table}.{col}={n}")
+                dangling.append(f"{table}.{col}={n}")
+
+    # 关系链一致性体检：文档→课程、知识点→文档、题目→知识点、引用→题目
+    chain_checks = (
+        ("documents→courses",
+         "SELECT COUNT(*) FROM documents d LEFT JOIN courses c "
+         "ON c.id=d.course_id WHERE c.id IS NULL"),
+        ("knowledge_points→documents",
+         "SELECT COUNT(*) FROM knowledge_points k LEFT JOIN documents d "
+         "ON d.id=k.document_id WHERE d.id IS NULL"),
+        ("questions→knowledge_points",
+         "SELECT COUNT(*) FROM questions q LEFT JOIN knowledge_points k "
+         "ON k.id=q.knowledge_point_id WHERE k.id IS NULL"),
+        ("answer_records→questions",
+         "SELECT COUNT(*) FROM answer_records a LEFT JOIN questions q "
+         "ON q.id=a.question_id WHERE q.id IS NULL"),
+        ("flashcards→knowledge_points",
+         "SELECT COUNT(*) FROM flashcards f LEFT JOIN knowledge_points k "
+         "ON k.id=f.knowledge_point_id WHERE k.id IS NULL"),
+    )
+    for label, sql in chain_checks:
+        try:
+            n = cur.execute(sql).fetchone()[0]
+        except sqlite3.Error:
+            continue
+        if n:
+            dangling.append(f"{label}={n}")
+
     for table, cols in CHAT_CONVERSATION_TABLES:
         for col in cols:
             try:
@@ -343,6 +563,8 @@ def main() -> int:
     parser.add_argument("--dry-run", action="store_true", help="只报告不删除")
     parser.add_argument("--yes", action="store_true", help="确认执行实际删除")
     parser.add_argument("--no-backup", action="store_true", help="跳过自动备份")
+    parser.add_argument("--purge-orphans", action="store_true",
+                        help="一并清理指向已删课程/文档的孤儿记录")
     args = parser.parse_args()
 
     keep_names = {s.strip() for s in args.keep.split(",") if s.strip()}
@@ -351,7 +573,7 @@ def main() -> int:
         print("[guard] 需要 --yes 才会实际删除，或用 --dry-run 先看明细。")
         return 2
 
-    return clean(keep_names, args.dry_run, not args.no_backup)
+    return clean(keep_names, args.dry_run, not args.no_backup, args.purge_orphans)
 
 
 if __name__ == "__main__":
