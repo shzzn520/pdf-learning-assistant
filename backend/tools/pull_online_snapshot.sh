@@ -8,6 +8,8 @@
 #   - 线上是 SQLite 单文件，不能在 Navicat 里用 SSH 隧道直连，
 #     只能先做快照再拉到本地打开；快照是某一时刻的副本，改了不会同步回线上。
 #   - 使用 sqlite3 的 backup API 生成快照，避免直接 scp 正在写入的库导致不一致。
+#   - 输出固定为 demo_online_latest.db：Navicat 只需连接一次，之后重复执行本脚本
+#     再刷新连接即可；带 --history 时额外保留一份时间戳副本。
 
 set -euo pipefail
 
@@ -17,7 +19,7 @@ HOST="deploy@8.148.72.215"
 REMOTE_DIR="/opt/pdflearning"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-DEST="${SCRIPT_DIR}/../demo_online_$(date +%Y%m%d_%H%M%S).db"
+DEST="${SCRIPT_DIR}/../demo_online_latest.db"
 
 echo "[1/2] 线上生成一致性快照..."
 ssh -i "$SSH_KEY" -o UserKnownHostsFile="$KNOWN_HOSTS" "$HOST" \
@@ -29,8 +31,21 @@ d.close(); s.close()
 print('snapshot ok')\""
 
 echo "[2/2] 下载到本地..."
+TMP="${DEST}.tmp"
 scp -i "$SSH_KEY" -o UserKnownHostsFile="$KNOWN_HOSTS" \
-  "$HOST:/tmp/online_snapshot.db" "$DEST"
+  "$HOST:/tmp/online_snapshot.db" "$TMP"
+
+# 先写临时文件再替换：Navicat 正打开旧文件时，先提示而不是破坏旧快照
+if ! mv -f "$TMP" "$DEST" 2>/dev/null; then
+  echo "[warn] 覆盖失败：Navicat 可能正在使用 ${DEST}"
+  echo "       请在 Navicat 中断开该连接后重试。临时文件保留在 ${TMP}"
+  exit 1
+fi
+
+if [ "${1:-}" = "--history" ]; then
+  cp "$DEST" "${SCRIPT_DIR}/../demo_online_$(date +%Y%m%d_%H%M%S).db"
+fi
 
 echo "完成: $DEST"
-echo "Navicat 里新建 SQLite 连接，数据库文件选择上面这个路径即可（只读快照）。"
+echo "Navicat 连接已指向该路径的话，直接刷新即可看到最新数据。"
+
