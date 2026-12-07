@@ -81,10 +81,39 @@ def table_columns(cur: sqlite3.Cursor, table: str) -> list:
     return [r[1] for r in cur.execute(f"PRAGMA table_info({table})")]
 
 
-def find_deletable_users(cur: sqlite3.Cursor, keep_names: set) -> list:
-    """找出待删除账号：openid IS NULL 且昵称不在保留名单中的用户。
+DATA_TABLES = ("courses", "answer_records", "checkins", "flashcards",
+               "mock_exams", "review_tasks", "focus_sessions", "tutor_sessions")
+
+
+def user_has_data(cur: sqlite3.Cursor, uid: int) -> bool:
+    """判断账号是否留下过任何学习痕迹（课程/答题/打卡/卡片等）。
+
+    测试登录建的账号 openid 为空，与真实使用者的账号在 schema 上无法区分；
+    因此不能再只凭「openid 为空」判定为测试号，必须看有没有学习数据。
+    """
+    for table in DATA_TABLES:
+        try:
+            cols = table_columns(cur, table)
+        except sqlite3.Error:
+            continue
+        if "user_id" not in cols:
+            continue
+        if cur.execute(
+            f"SELECT 1 FROM {table} WHERE user_id=? LIMIT 1", (uid,)
+        ).fetchone():
+            return True
+    return False
+
+
+def find_deletable_users(cur: sqlite3.Cursor, keep_names: set,
+                         include_active: bool = False) -> tuple:
+    """找出待删除账号：openid IS NULL、昵称不在保留名单、且无学习数据。
 
     带真实 openid 的账号一律保留（真实微信用户，不可动）。
+    有课程/答题/打卡等数据的账号默认也保留，返回为 protected；
+    确需清掉时显式加 --include-active。
+
+    返回 (待删列表, 受保护列表)，元素均为 (id, nickname)。
     """
     rows = cur.execute(
         "SELECT id, nickname FROM users "
@@ -92,7 +121,13 @@ def find_deletable_users(cur: sqlite3.Cursor, keep_names: set) -> list:
         "ORDER BY id".format(",".join("?" * len(keep_names)) if keep_names else "''"),
         tuple(keep_names),
     ).fetchall()
-    return [(r[0], r[1]) for r in rows]
+    targets, protected = [], []
+    for uid, nick in rows:
+        if not include_active and user_has_data(cur, uid):
+            protected.append((uid, nick))
+        else:
+            targets.append((uid, nick))
+    return targets, protected
 
 
 def collect_related_ids(cur: sqlite3.Cursor, user_ids: list) -> dict:
@@ -359,7 +394,8 @@ def purge_orphans(cur: sqlite3.Cursor) -> tuple:
     return counts, notes
 
 
-def clean(keep_names: set, dry_run: bool, do_backup: bool, purge_orphan: bool = False) -> int:
+def clean(keep_names: set, dry_run: bool, do_backup: bool, purge_orphan: bool = False,
+          include_active: bool = False) -> int:
     if not DB_PATH.exists():
         print(f"[error] 数据库不存在：{DB_PATH}")
         return 1
@@ -368,13 +404,17 @@ def clean(keep_names: set, dry_run: bool, do_backup: bool, purge_orphan: bool = 
     conn.execute("PRAGMA foreign_keys = OFF")
     cur = conn.cursor()
 
-    targets = find_deletable_users(cur, keep_names)
+    targets, protected = find_deletable_users(cur, keep_names, include_active)
     print(f"[scan] 数据库：{DB_PATH}")
     print(f"[scan] 保留昵称：{', '.join(sorted(keep_names)) or '（无）'}")
     print(f"[scan] 待删除账号：{len(targets)} 个")
     if targets:
         print("[scan] 明细：")
         for uid, nick in targets:
+            print(f"        id={uid:<4} nickname={nick}")
+    if protected:
+        print(f"[scan] 受保护账号：{len(protected)} 个（有学习数据，默认不删，需 --include-active）")
+        for uid, nick in protected:
             print(f"        id={uid:<4} nickname={nick}")
 
     if not targets:
@@ -565,6 +605,8 @@ def main() -> int:
     parser.add_argument("--no-backup", action="store_true", help="跳过自动备份")
     parser.add_argument("--purge-orphans", action="store_true",
                         help="一并清理指向已删课程/文档的孤儿记录")
+    parser.add_argument("--include-active", action="store_true",
+                        help="连有学习数据（课程/答题/打卡等）的账号也删，危险，需配合 --keep 明确范围")
     args = parser.parse_args()
 
     keep_names = {s.strip() for s in args.keep.split(",") if s.strip()}
@@ -573,7 +615,8 @@ def main() -> int:
         print("[guard] 需要 --yes 才会实际删除，或用 --dry-run 先看明细。")
         return 2
 
-    return clean(keep_names, args.dry_run, not args.no_backup, args.purge_orphans)
+    return clean(keep_names, args.dry_run, not args.no_backup,
+                 args.purge_orphans, args.include_active)
 
 
 if __name__ == "__main__":
