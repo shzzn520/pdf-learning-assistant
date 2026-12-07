@@ -3,6 +3,7 @@
 import { ref, computed, onBeforeUnmount } from 'vue'
 import { onShow, onPullDownRefresh } from '@dcloudio/uni-app'
 import { socialApi } from '../../api'
+import { chatApi } from '../../api'
 import type { Friend, FriendCandidate, FriendRequest, Leaderboard, PointsSummary } from '../../types/api'
 import FadeIn from '../../components/animate/FadeIn.vue'
 import PointsBadge from '../../components/animate/PointsBadge.vue'
@@ -23,6 +24,8 @@ const keyword = ref('')
 const candidates = ref<FriendCandidate[]>([])
 const addingId = ref(0)
 const requestBusyId = ref(0)
+/** 每个好友的未读消息数：peer_id -> unread */
+const unreadByPeer = ref<Record<number, number>>({})
 let searchTimer: ReturnType<typeof setTimeout> | null = null
 
 const myRankText = computed(() => (board.value.me ? `第 ${board.value.me.rank} 名` : '暂无排名'))
@@ -30,14 +33,21 @@ const recentRecords = computed(() => points.value.records.slice(0, 6))
 
 async function load(): Promise<void> {
   try {
-    const [p, f, b] = await Promise.all([
+    // 会话列表失败不能影响好友/积分/排行榜，因此单独 catch 并置空角标
+    const [p, f, b, convs] = await Promise.all([
       socialApi.points(),
       socialApi.friends(),
-      socialApi.leaderboard()
+      socialApi.leaderboard(),
+      chatApi.conversations().catch(() => [])
     ])
     points.value = p || points.value
     friends.value = f || []
     board.value = b || board.value
+    const next: Record<number, number> = {}
+    for (const conv of convs || []) {
+      next[conv.peer.user_id] = conv.unread
+    }
+    unreadByPeer.value = next
   } catch (e) {
     /* 请求层已提示 */
   } finally {
@@ -261,7 +271,7 @@ function openChat(item: Friend): void {
           <view class="skeleton-line w90" />
         </view>
         <view v-else-if="!friends.length" class="card empty">
-          <wd-icon name="user" size="72rpx" color="#c3d2d1" />
+          <wd-icon name="user" size="72rpx" color="#dfe3ee" />
           <text>还没有好友，搜昵称或用户 ID 添加一位吧</text>
         </view>
         <view v-else class="card friend-list">
@@ -275,6 +285,10 @@ function openChat(item: Friend): void {
             <view class="li-main">
               <view class="entry-name ellipsis">{{ item.nickname }}</view>
               <view class="entry-sub">{{ item.points }} 积分 · 学习 {{ item.study_days }} 天</view>
+            </view>
+            <!-- 未读角标：0 不显示，>99 折叠为 99+ -->
+            <view v-if="unreadByPeer[item.user_id] > 0" class="unread-badge">
+              {{ unreadByPeer[item.user_id] > 99 ? '99+' : unreadByPeer[item.user_id] }}
             </view>
             <view class="friend-actions" @tap.stop>
               <view class="chat-btn" @tap="openChat(item)">聊一聊</view>
@@ -290,7 +304,7 @@ function openChat(item: Friend): void {
       <FadeIn :trigger="pageTick" :delay="220">
         <view v-if="board.friend_count === 0" class="rank-hint">还没有好友，添加后一起比积分</view>
         <view v-if="!board.me" class="card empty">
-          <wd-icon name="trophy" size="72rpx" color="#c3d2d1" />
+          <wd-icon name="chart-bar" size="72rpx" color="#dfe3ee" />
           <text>暂无排名</text>
         </view>
         <view v-else class="card rank-card">
@@ -329,7 +343,7 @@ function openChat(item: Friend): void {
 .hero-card {
   padding: 32rpx;
   border-radius: $radius-lg;
-  background: linear-gradient(135deg, #0f766e 0%, #115e59 100%);
+  background: linear-gradient(135deg, #4f46e5 0%, #3730a3 100%);
   color: #ffffff;
 }
 .hero-label { font-size: 24rpx; opacity: 0.8; margin-bottom: 18rpx; }
@@ -474,6 +488,21 @@ function openChat(item: Friend): void {
 }
 .chat-btn:active { opacity: 0.7; }
 
+/* 未读数字角标：抖音式红色圆点 */
+.unread-badge {
+  min-width: 36rpx;
+  height: 36rpx;
+  line-height: 36rpx;
+  padding: 0 8rpx;
+  border-radius: 999rpx;
+  background: #dc2626;
+  color: #ffffff;
+  font-size: 20rpx;
+  font-weight: 600;
+  text-align: center;
+  flex-shrink: 0;
+}
+
 /* 待确认请求：接受 / 拒绝 */
 .req-actions { display: flex; gap: 12rpx; flex-shrink: 0; }
 .req-btn {
@@ -486,5 +515,5 @@ function openChat(item: Friend): void {
 .req-btn.reject { background: $bg-muted; color: $text-secondary; }
 .req-btn.disabled { opacity: 0.6; }
 
-.record-amount { font-size: 28rpx; font-weight: 700; color: #059669; }
+.record-amount { font-size: 28rpx; font-weight: 700; color: #047857; }
 </style>
