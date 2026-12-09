@@ -26,7 +26,8 @@ const stats = ref<StatsSummary>({
   favorite_count: 0,
   points: 0,
   today_points: 0,
-  courses: []
+  courses: [],
+  recommendations: []
 })
 const courses = ref<Course[]>([])
 const loading = ref(true)
@@ -149,6 +150,11 @@ async function submitCreate(): Promise<void> {
 
 function goCourse(id: number): void {
   uni.navigateTo({ url: `/pages/course/detail?id=${id}` })
+}
+function goRecommendation(item: StatsSummary['recommendations'][number]): void {
+  uni.navigateTo({
+    url: `/pages/document/detail?id=${item.document_id}&knowledgeId=${item.knowledge_point_id}`
+  })
 }
 function goReview() {
   uni.switchTab({ url: '/pages/review/index' })
@@ -296,6 +302,34 @@ function goDocuments() {
         </view>
       </view>
     </FadeIn>
+
+    <view v-if="stats.recommendations.length" class="stack">
+      <view class="section-head">
+        <text class="section-title">建议优先巩固</text>
+        <text class="section-action" @tap="goReview">查看复习计划 ›</text>
+      </view>
+      <view class="card card-flat recommendation-list">
+        <view
+          v-for="item in stats.recommendations"
+          :key="item.knowledge_point_id"
+          class="list-item recommendation-item"
+          hover-class="list-item-hover"
+          @tap="goRecommendation(item)"
+        >
+          <view class="icon-box icon-box-accent">
+            <wd-icon name="edit" size="32rpx" color="#7c3aed" />
+          </view>
+          <view class="li-main">
+            <view class="recommendation-title ellipsis">{{ item.title }}</view>
+            <view class="recommendation-reason">{{ item.reason }}</view>
+          </view>
+          <view class="mastery-score">
+            <text>{{ Math.round(item.mastery_score * 100) }}%</text>
+            <text class="mastery-label">掌握估计</text>
+          </view>
+        </view>
+      </view>
+    </view>
 
     <!-- 快捷入口：合并为一张卡的两行，减少零散块面 -->
     <FadeIn :trigger="pageTick" :delay="320">
@@ -645,6 +679,33 @@ function goDocuments() {
   font-size: $fs-caption;
   color: $text-faint;
   flex-shrink: 0;
+}
+.recommendation-list { overflow: hidden; }
+.recommendation-item { align-items: flex-start; }
+.recommendation-title {
+  color: $text-main;
+  font-size: $fs-body;
+  font-weight: 650;
+}
+.recommendation-reason {
+  margin-top: 6rpx;
+  color: $text-muted;
+  font-size: $fs-caption;
+  line-height: 1.45;
+}
+.mastery-score {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  color: $primary;
+  font-size: $fs-small;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.mastery-label {
+  color: $text-muted;
+  font-size: $fs-caption;
+  font-weight: 400;
 }
 
 /* ---------- 骨架屏 ---------- */

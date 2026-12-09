@@ -5,7 +5,7 @@ from typing import List
 from ..errors import BizError, ErrorCode
 from ..extensions import db
 from ..models import AnswerRecord, KnowledgePoint, Question, utcnow
-from . import ai_service, grading_service, question_bank_service, review_service
+from . import ai_service, grading_service, mastery_service, question_bank_service, review_service
 from .knowledge_service import get_owned_knowledge
 
 
@@ -89,6 +89,7 @@ def answer(question_id: int, user_id: int, user_answer: str) -> dict:
         answered_at=utcnow(),
     ))
     review_service.schedule_after_answer(user_id, kp.id, is_correct)
+    mastery_service.record_answer(user_id, kp.id, is_correct)
     db.session.commit()
 
     return {

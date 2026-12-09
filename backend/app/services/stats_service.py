@@ -8,7 +8,7 @@ from ..models import (
     AnswerRecord, Checkin, Course, Document, Favorite, FocusSession,
     KnowledgePoint, PointLedger, Question, ReviewTask, User, utcnow,
 )
-from . import points_service
+from . import mastery_service, points_service
 from .review_service import today_tasks
 
 
@@ -114,6 +114,7 @@ def summary(user_id: int) -> dict:
         "points": int((user.points if user else 0) or 0),
         "today_points": int(today_points or 0),
         "courses": course_progress,
+        "recommendations": mastery_service.recommendations(user_id),
     }
 
 

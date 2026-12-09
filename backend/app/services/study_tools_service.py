@@ -18,7 +18,7 @@ from ..models import (
     TutorSession,
     utcnow,
 )
-from . import ai_service, grading_service, points_service, review_service
+from . import ai_service, grading_service, mastery_service, points_service, review_service
 from .course_service import get_owned_course
 from .document_service import get_owned_document
 from .knowledge_service import get_owned_knowledge
@@ -127,6 +127,7 @@ def review_flashcard(card_id: int, user_id: int, rating: str) -> dict:
         card.interval_days = interval
         card.due_at = now + timedelta(days=interval)
     card.last_rating = rating
+    mastery_service.record_rating(user_id, card.knowledge_point_id, rating)
     db.session.commit()
     return _flashcard_dict(card)
 
@@ -369,6 +370,7 @@ def submit_mock_exam(exam_id: int, user_id: int, answers: list) -> dict:
         review_service.schedule_after_answer(
             user_id, question.knowledge_point_id, is_correct
         )
+        mastery_service.record_answer(user_id, question.knowledge_point_id, is_correct)
 
     now = utcnow()
     elapsed = (now - exam.started_at).total_seconds()

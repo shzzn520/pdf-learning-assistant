@@ -1,0 +1,67 @@
+{
+  "description": "脱敏合成的文档问答检索回归样例",
+  "cases": [
+    {
+      "query": "缓存写回在什么时候把数据写入主存？",
+      "expected_source": "cache-writeback",
+      "sources": [
+        {
+          "id": "cache-writeback",
+          "title": "缓存写回策略",
+          "content": "缓存写回策略在缓存数据被替换或显式刷新时，才把更新写入主存，因此可以减少主存写入次数。"
+        },
+        {
+          "id": "deadlock",
+          "title": "死锁必要条件",
+          "content": "互斥、占有并等待、不可剥夺、循环等待构成死锁发生的四个必要条件。"
+        },
+        {
+          "id": "paging",
+          "title": "页面置换算法",
+          "content": "先进先出算法按照页面进入内存的先后顺序选择淘汰页面。"
+        },
+        {
+          "id": "tcp-retransmission",
+          "title": "TCP 超时重传",
+          "content": "发送方未在超时时间内收到确认时，会重新发送尚未确认的数据报文。"
+        },
+        {
+          "id": "virtual-memory",
+          "title": "虚拟内存",
+          "content": "虚拟内存通过页表把进程的虚拟地址映射到物理内存中的页框。"
+        }
+      ]
+    },
+    {
+      "query": "发生死锁必须同时满足哪些条件？",
+      "expected_source": "deadlock",
+      "sources": [
+        {
+          "id": "cache-writeback",
+          "title": "缓存写回策略",
+          "content": "缓存写回策略在缓存数据被替换或显式刷新时，才把更新写入主存，因此可以减少主存写入次数。"
+        },
+        {
+          "id": "deadlock",
+          "title": "死锁必要条件",
+          "content": "互斥、占有并等待、不可剥夺、循环等待构成死锁发生的四个必要条件。"
+        },
+        {
+          "id": "paging",
+          "title": "页面置换算法",
+          "content": "先进先出算法按照页面进入内存的先后顺序选择淘汰页面。"
+        },
+        {
+          "id": "tcp-retransmission",
+          "title": "TCP 超时重传",
+          "content": "发送方未在超时时间内收到确认时，会重新发送尚未确认的数据报文。"
+        },
+        {
+          "id": "virtual-memory",
+          "title": "虚拟内存",
+          "content": "虚拟内存通过页表把进程的虚拟地址映射到物理内存中的页框。"
+        }
+      ]
+    }
+  ]
+}

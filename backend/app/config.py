@@ -45,6 +45,9 @@ class Config:
     # 文档解析是否后台异步执行：默认开启，上传请求不再等待解析完成。
     # 关闭时退回同步解析（用于单测与资源受限环境）。
     PARSE_ASYNC = os.getenv("PARSE_ASYNC", "1") == "1"
+    # 解析任务先写数据库队列。内嵌 worker 适合单机演示；生产可关闭并单独运行 worker。
+    PARSE_WORKER_ENABLED = os.getenv("PARSE_WORKER_ENABLED", "1") == "1"
+    PARSE_WORKER_POLL_SECONDS = float(os.getenv("PARSE_WORKER_POLL_SECONDS", "1"))
 
     # 数据库
     SQLALCHEMY_DATABASE_URI = os.getenv("DATABASE_URL") or _default_database_uri()
@@ -63,6 +66,10 @@ class Config:
     AI_API_KEY = os.getenv("AI_API_KEY", "")
     AI_MODEL = os.getenv("AI_MODEL", "gpt-4o-mini")
     AI_TIMEOUT = int(os.getenv("AI_TIMEOUT", "60"))
+    # 可选 OpenAI-compatible Embeddings。未配置模型时使用关键词检索。
+    EMBEDDING_BASE_URL = os.getenv("EMBEDDING_BASE_URL", "")
+    EMBEDDING_API_KEY = os.getenv("EMBEDDING_API_KEY", "")
+    EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "")
     # 真实模型失败时是否自动回退到本地 Mock（答辩演示稳定性优先，默认开启）。
     # 关闭后仍按原有行为直接抛 AI_FAILED，便于压测时暴露真实故障。
     AI_FALLBACK_TO_MOCK = os.getenv("AI_FALLBACK_TO_MOCK", "1") == "1"
@@ -111,3 +118,4 @@ class TestConfig(Config):
     SQLALCHEMY_DATABASE_URI = "sqlite://"
     AI_MODE = "mock"
     PARSE_ASYNC = False   # 测试保持同步解析，让上传断言可立即读取知识点
+    PARSE_WORKER_ENABLED = False

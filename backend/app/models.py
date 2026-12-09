@@ -123,6 +123,33 @@ class Document(TimestampMixin, db.Model):
         return data
 
 
+class ParseJob(TimestampMixin, db.Model):
+    """持久化的文档解析任务，供应用内或独立 worker 领取。"""
+
+    __tablename__ = "parse_jobs"
+
+    STATUS_QUEUED = "queued"
+    STATUS_RUNNING = "running"
+    STATUS_COMPLETED = "completed"
+    STATUS_FAILED = "failed"
+    STATUS_CANCELLED = "cancelled"
+
+    id = db.Column(BigIntPK, primary_key=True, autoincrement=True)
+    document_id = db.Column(
+        BigIntPK, db.ForeignKey("documents.id", ondelete="CASCADE"),
+        nullable=False, unique=True, index=True,
+    )
+    status = db.Column(db.String(20), nullable=False, default=STATUS_QUEUED, index=True)
+    attempts = db.Column(db.Integer, nullable=False, default=0)
+    max_attempts = db.Column(db.Integer, nullable=False, default=3)
+    next_attempt_at = db.Column(db.DateTime, nullable=False, default=utcnow, index=True)
+    lease_until = db.Column(db.DateTime, nullable=True, index=True)
+    last_error = db.Column(db.String(500), nullable=True)
+    completed_at = db.Column(db.DateTime, nullable=True)
+
+    document = db.relationship("Document")
+
+
 class KnowledgePoint(TimestampMixin, db.Model):
     """知识点：必须带原文页码范围（AGENTS 工作原则 5）。"""
 
@@ -142,6 +169,10 @@ class KnowledgePoint(TimestampMixin, db.Model):
         "Question", back_populates="knowledge_point", lazy="dynamic",
         cascade="all, delete-orphan",
     )
+    embedding = db.relationship(
+        "KnowledgeEmbedding", back_populates="knowledge_point",
+        cascade="all, delete-orphan", uselist=False,
+    )
 
     def to_dict(self, favorited: bool = False) -> dict:
         return {
@@ -154,6 +185,53 @@ class KnowledgePoint(TimestampMixin, db.Model):
             "section_title": self.section_title,
             "favorited": favorited,
         }
+
+
+class KnowledgeEmbedding(db.Model):
+    """知识点的可选语义向量；未配置 embedding 服务时仍可用关键词检索。"""
+
+    __tablename__ = "knowledge_embeddings"
+    __table_args__ = (
+        db.UniqueConstraint("knowledge_point_id", name="uq_embedding_knowledge_point"),
+    )
+
+    id = db.Column(BigIntPK, primary_key=True, autoincrement=True)
+    knowledge_point_id = db.Column(
+        BigIntPK,
+        db.ForeignKey("knowledge_points.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    model = db.Column(db.String(120), nullable=False)
+    vector = db.Column(db.JSON, nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+
+    knowledge_point = db.relationship("KnowledgePoint", back_populates="embedding")
+
+
+class KnowledgeMastery(TimestampMixin, db.Model):
+    """按用户与知识点记录可解释的掌握证据。"""
+
+    __tablename__ = "knowledge_mastery"
+    __table_args__ = (
+        db.UniqueConstraint("user_id", "knowledge_point_id", name="uq_mastery_user_knowledge"),
+    )
+
+    id = db.Column(BigIntPK, primary_key=True, autoincrement=True)
+    user_id = db.Column(BigIntPK, db.ForeignKey("users.id"), nullable=False, index=True)
+    knowledge_point_id = db.Column(
+        BigIntPK, db.ForeignKey("knowledge_points.id", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    attempts = db.Column(db.Integer, nullable=False, default=0)
+    correct_count = db.Column(db.Integer, nullable=False, default=0)
+    mastery_score = db.Column(db.Float, nullable=False, default=0.5)
+    last_rating = db.Column(db.String(10), nullable=True)
+    last_result = db.Column(db.String(10), nullable=True)
+    last_studied_at = db.Column(db.DateTime, nullable=True, index=True)
+
+    user = db.relationship("User")
+    knowledge_point = db.relationship("KnowledgePoint")
 
 
 class ExamQuestion(TimestampMixin, db.Model):

@@ -34,6 +34,7 @@
 | 1011 | 404 | 错题记录不存在或已移除 |
 | 1012 | 404 | 要添加的用户不存在 / 好友申请不存在 |
 | 1013 | 400 | 已是好友 / 不能添加自己 |
+| 1016 | 400 | 图片不适合作为学习资料 |
 | 1500 | 500 | 未预期异常（不泄露堆栈） |
 
 ### 两条必须知道的约定
@@ -124,14 +125,22 @@
 异步解析状态查询（新增），字段与上传响应一致，另含 `page_count`：
 ```json
 { "code": 0, "data": { "document_id": 12, "status": "parsed",
-  "error_message": null, "knowledge_count": 3, "page_count": 3 } }
+  "error_message": null, "knowledge_count": 3, "page_count": 3,
+  "task_status": "completed", "task_attempts": 1, "task_max_attempts": 3, "task_error": null } }
 ```
 > 状态枚举：`uploaded` / `parsing` / `parsed` / `failed`。前端建议 1.5s 轮询至终态。
+
+### POST `/documents/{document_id}/retry-parse`
+仅当文档解析状态为 `failed` 且原文件仍存在时可重试。将持久化任务重置为 `queued`，上传文件无需重复：
+```json
+{ "code": 0, "data": { "document_id": 12, "status": "parsing",
+  "task_status": "queued", "task_attempts": 0 } }
+```
 
 ### POST `/documents/text`
 `application/json`：`{ "course_id": 1, "content": "要解析的正文…" }`。
 
-页面粘贴的纯文本直接建档并抽取知识点，**不落盘任何文件**（`file_path` 为空，删除时跳过文件清理）。
+页面粘贴的纯文本建档后写入 UUID 命名的临时 `.txt` 文件，供持久化解析 worker 在进程重启后恢复任务；删除文档时会一并清理。
 文本按空行分段，每段是一「段」，知识点来源标注为「第 N 段」。上限 20000 字。
 
 ```json
@@ -179,6 +188,21 @@
 { "answer": "…", "sources": [ { "page_start": 1, "page_end": 1 } ] }
 ```
 `sources` 的页码来自原文，前端需展示为「见第 1–1 页」（AC-10）。
+
+### POST `/documents/{document_id}/ask`
+在整份文档的知识点范围内检索并回答，响应中的来源只引用真实知识点记录：
+```json
+{ "code": 0, "data": {
+  "answer": "缓存写回会在数据被替换或显式刷新时更新主存。[1]",
+  "retrieval_mode": "keyword",
+  "sources": [{
+    "knowledge_point_id": 8, "title": "缓存写回策略",
+    "page_start": 2, "page_end": 2, "source_label": "第 2 页",
+    "excerpt": "缓存写回策略在缓存数据被替换或显式刷新时……", "score": 0.82
+  }]
+} }
+```
+未检索到相关原文时返回空 `sources`，不会把无证据回答伪装成有引用的结论。`retrieval_mode` 为 `keyword`，或在配置 Embeddings 且服务可用时为 `hybrid`。
 
 ---
 
@@ -265,9 +289,16 @@
 { "today_review_count": 0, "overdue_count": 0, "checked_in_today": true,
   "study_days": 1, "streak_days": 1, "answered_today": 2, "total_answered": 2,
   "correct_rate": 0.5, "favorite_count": 1,
-  "courses": [ { "course_id": 1, "name": "数据结构与算法", "document_count": 1, "knowledge_count": 3 } ] }
+  "courses": [ { "course_id": 1, "name": "数据结构与算法", "document_count": 1, "knowledge_count": 3 } ],
+  "recommendations": [{
+    "knowledge_point_id": 8, "document_id": 12, "course_id": 1,
+    "title": "缓存写回策略", "mastery_score": 0.33, "attempts": 1,
+    "last_result": "wrong", "last_rating": null,
+    "reason": "最近一次答错，建议先复习原文，再重做相关题目。"
+  }] }
 ```
 `correct_rate` 为 0~1 的小数（前端乘 100 展示）。
+`recommendations` 按答题与记忆卡片自评形成可解释的薄弱点列表；没有练习记录的知识点也会作为初学推荐展示。
 
 ### POST `/checkin`
 同一天重复调用幂等：
@@ -542,6 +573,10 @@
 - `GET /review/today` 的 `upcoming`：让「今日为空」可解释（否则用户会以为排期失效）。
 - `DELETE /mistakes/{record_id}`：对应 spec 第 3 节错题本「移除」能力。
 - `flashcards`、`mock_exams`、`mock_exam_items`、`tutor_sessions`、`tutor_messages`、`document_notes`、`focus_sessions`：持久化六项学习工具及个人进度。
+- `parse_jobs`：持久化解析任务、尝试次数与租约；`python run_worker.py` 可作为独立 worker 运行。
+- `knowledge_embeddings`：可选 Embeddings 向量缓存；未配置 `EMBEDDING_MODEL` 时仅使用关键词检索。
+- `knowledge_mastery`：按用户保存掌握度、答题证据与最近一次自评。
+- `python tools/evaluate_learning_quality.py`：运行合成文档问答检索评测集，输出 Recall@3 与 MRR，不调用外部模型。
 
 ---
 

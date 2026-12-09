@@ -111,7 +111,8 @@ const stats = ref<StatsSummary>({
   checked_in_today: false,
   points: 0,
   today_points: 0,
-  courses: []
+  courses: [],
+  recommendations: []
 })
 const loading = ref(true)
 /** 待确认好友申请数：驱动「好友与排行榜」入口红点 */

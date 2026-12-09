@@ -21,6 +21,8 @@ interface ApiEnvelope<T> {
   code: number
   message: string
   data: T
+  ai_mode?: string
+  degraded?: boolean
 }
 
 /** 带业务码的请求错误，页面可按 code 分支处理。 */
@@ -45,6 +47,14 @@ function getToken(): string {
 
 function toast(message: string, icon: 'none' | 'success' = 'none'): void {
   uni.showToast({ title: message, icon, duration: 2000 })
+}
+
+function notifyAiMode(body: ApiEnvelope<unknown>): void {
+  if (body.degraded || body.ai_mode === 'mock-fallback') {
+    toast('AI 服务暂不可用，本次使用了本地或关键词兜底')
+  } else if (body.ai_mode === 'mock') {
+    toast('当前为本地 Mock 演示模式，结果不来自真实模型')
+  }
 }
 
 /** 登录态失效：清缓存并回登录页，避免无限 401 循环。 */
@@ -82,6 +92,7 @@ export function request<T>(path: string, options: RequestOptions = {}): Promise<
       success: (res) => {
         const body = (res.data || {}) as ApiEnvelope<T>
         if (res.statusCode >= 200 && res.statusCode < 300 && body.code === ERR.OK) {
+          notifyAiMode(body)
           resolve(body.data)
           return
         }
@@ -152,6 +163,7 @@ export function upload<T>(
           return
         }
         if (res.statusCode >= 200 && res.statusCode < 300 && body.code === ERR.OK) {
+          notifyAiMode(body)
           resolve(body.data)
           return
         }
@@ -197,6 +209,7 @@ function uploadNativeFile<T>(
         return
       }
       if (xhr.status >= 200 && xhr.status < 300 && body.code === ERR.OK) {
+        notifyAiMode(body)
         resolve(body.data)
         return
       }

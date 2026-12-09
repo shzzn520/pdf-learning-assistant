@@ -2,7 +2,7 @@
 
 from flask import jsonify, request
 
-from ..degrade import is_degraded
+from ..degrade import current_ai_mode, is_degraded
 from ..errors import BizError, ErrorCode
 from ..schemas import validate_payload
 
@@ -13,6 +13,9 @@ def ok(data=None, message: str = "success"):
     AI 降级时额外附 degraded=true，便于前端提示与演示观测；未降级时保持原响应形状。
     """
     body = {"code": ErrorCode.OK, "message": message, "data": data}
+    ai_mode = current_ai_mode()
+    if ai_mode:
+        body["ai_mode"] = ai_mode
     if is_degraded():
         body["degraded"] = True
     return jsonify(body)

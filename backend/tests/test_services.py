@@ -4,7 +4,7 @@ import pytest
 
 from app.errors import BizError, ErrorCode
 from app.models import Question
-from app.services import ai_service, grading_service, pdf_service
+from app.services import ai_service, document_parser, grading_service
 from conftest import make_blank_pdf, make_pdf
 
 
@@ -112,21 +112,21 @@ def test_make_title_and_summary_are_bounded():
 def test_pdf_rejects_non_pdf_extension():
     """非 PDF 扩展名直接拒绝。"""
     with pytest.raises(BizError) as exc:
-        pdf_service.validate_upload("note.docx", 100, b"%PDF-1.7", 20 * 1024 * 1024)
+        document_parser.validate_upload("note.docx", 100, b"%PDF-1.7", 20 * 1024 * 1024)
     assert exc.value.code == ErrorCode.PDF_INVALID
 
 
 def test_pdf_rejects_oversize_file():
     """超过大小限制返回 1010。"""
     with pytest.raises(BizError) as exc:
-        pdf_service.validate_upload("big.pdf", 30 * 1024 * 1024, b"%PDF-1.7", 20 * 1024 * 1024)
+        document_parser.validate_upload("big.pdf", 30 * 1024 * 1024, b"%PDF-1.7", 20 * 1024 * 1024)
     assert exc.value.code == ErrorCode.FILE_TOO_LARGE
 
 
 def test_pdf_rejects_broken_header():
     """扩展名对但文件头不对，说明是改名的文件。"""
     with pytest.raises(BizError) as exc:
-        pdf_service.validate_upload("fake.pdf", 100, b"PK\x03\x04", 20 * 1024 * 1024)
+        document_parser.validate_upload("fake.pdf", 100, b"PK\x03\x04", 20 * 1024 * 1024)
     assert exc.value.code == ErrorCode.PDF_INVALID
 
 
@@ -134,19 +134,20 @@ def test_pdf_extracts_text_and_page_count(tmp_path, app):
     """文字型 PDF：成功提取两页文本。"""
     path = tmp_path / "ok.pdf"
     path.write_bytes(make_pdf(["Chapter One Cache Basics", "Chapter Two Consistency Models"]))
-    pages, count = pdf_service.extract_pages(str(path))
+    pages, count = document_parser.parse_document(str(path), "pdf")
     assert count == 2
     assert "Chapter One" in pages[0]
 
 
-def test_pdf_scanned_file_raises_readable_error(tmp_path, app):
+def test_pdf_scanned_file_raises_readable_error(tmp_path, app, monkeypatch):
     """扫描件（无文字）应给出可读错误，而不是崩溃。"""
     path = tmp_path / "scan.pdf"
     path.write_bytes(make_blank_pdf(1))
+    monkeypatch.setattr(document_parser, "ocr_image", lambda _image: "")
     with pytest.raises(BizError) as exc:
-        pdf_service.extract_pages(str(path))
+        document_parser.parse_document(str(path), "pdf")
     assert exc.value.code == ErrorCode.PDF_INVALID
-    assert "扫描" in exc.value.message
+    assert "OCR" in exc.value.message
 
 
 # ---------------------------- 模型输出校验 ---------------------------- #

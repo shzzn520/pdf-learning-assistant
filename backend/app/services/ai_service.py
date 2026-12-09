@@ -7,6 +7,7 @@
 """
 
 import json
+import math
 import re
 import urllib.error
 import urllib.request
@@ -14,7 +15,7 @@ from typing import Dict, List, Tuple
 
 from flask import current_app
 
-from ..degrade import mark_degraded
+from ..degrade import mark_ai_mode, mark_degraded
 from ..errors import BizError, ErrorCode
 from . import rag_service
 
@@ -98,7 +99,9 @@ def make_summary(text: str, limit: int = 80) -> str:
 
 def _use_real_model() -> bool:
     """是否走真实模型：AI_MODE 非 mock 即真实（openai / workbuddy 两种通道）。"""
-    return (current_app.config.get("AI_MODE") or "mock").lower() != "mock"
+    mode = (current_app.config.get("AI_MODE") or "mock").lower()
+    mark_ai_mode("mock" if mode == "mock" else mode)
+    return mode != "mock"
 
 
 def _fallback_enabled() -> bool:
@@ -123,6 +126,7 @@ def _with_mock_fallback(real_call, mock_call):
         current_app.logger.warning("模型网络异常，准备回退 Mock：%s", exc)
     current_app.logger.warning("真实模型链路失败，已回退本地 Mock，请检查 AI 配置或网络")
     mark_degraded()   # 响应体附加 degraded=true，便于前端与答辩演示观测降级
+    mark_ai_mode("mock-fallback")
     return mock_call()
 
 
@@ -156,7 +160,9 @@ def _mock_extract_knowledge(pages: List[str], unit: str = "页") -> List[Dict]:
                 "page_end": page_no,
                 "section_title": f"第 {page_no} {unit}",
             })
-    return items[:30]   # 单文档最多 30 个知识点，避免解析过长
+            if len(items) == 30:
+                return items
+    return items
 
 
 def _remote_extract_knowledge(pages: List[str], unit: str = "页") -> List[Dict]:
@@ -183,8 +189,7 @@ def _remote_extract_knowledge(pages: List[str], unit: str = "页") -> List[Dict]
     for row in data[:30]:
         if not isinstance(row, dict) or not row.get("content"):
             continue
-        page_start = _to_int(row.get("page_start"), 1)
-        page_end = _to_int(row.get("page_end"), page_start)
+        page_start, page_end = _source_page_range(row, len(pages))
         section_title = str(row.get("section_title") or "")[:255]
         if not section_title:
             section_title = f"第 {page_start} {unit}"
@@ -199,6 +204,26 @@ def _remote_extract_knowledge(pages: List[str], unit: str = "页") -> List[Dict]
     if not items:
         raise BizError(ErrorCode.AI_FAILED, "模型返回的知识点为空", 502)
     return items
+
+
+def _source_page_range(row: Dict, page_count: int) -> Tuple[int, int]:
+    """校验模型给出的来源范围确为文档中的有效页/节。"""
+    start_value = row.get("page_start", 1)
+    end_value = row.get("page_end", start_value)
+    if isinstance(start_value, bool) or isinstance(end_value, bool):
+        raise BizError(ErrorCode.AI_FAILED, "模型返回的知识点来源范围无效，请重试", 502)
+    try:
+        start = int(start_value)
+        end = int(end_value)
+    except (TypeError, ValueError):
+        raise BizError(ErrorCode.AI_FAILED, "模型返回的知识点来源范围无效，请重试", 502) from None
+    if (
+        (isinstance(start_value, float) and not start_value.is_integer())
+        or (isinstance(end_value, float) and not end_value.is_integer())
+        or not 1 <= start <= end <= page_count
+    ):
+        raise BizError(ErrorCode.AI_FAILED, "模型返回的知识点来源范围无效，请重试", 502)
+    return start, end
 
 
 # --------------------------------------------------------------------------- #
@@ -514,6 +539,51 @@ def answer_question(kp, question: str) -> Tuple[str, List[Dict]]:
     return answer, sources
 
 
+def answer_document_question(question: str, matches: List[Dict]) -> str:
+    """根据检索片段回答文档级问题，并要求模型使用稳定的来源编号。"""
+    if not matches:
+        return "在这份资料中没有检索到足够相关的内容，暂时无法可靠回答。"
+
+    contexts = []
+    for index, item in enumerate(matches, start=1):
+        contexts.append(
+            f"[S{index}] {item['title']}（{item['source_label']}）\n"
+            f"{item['content'][:2000]}"
+        )
+    if not _use_real_model():
+        return "根据资料：\n" + "\n".join(
+            f"[S{index}] {item['summary'] or item['content'][:240]}"
+            for index, item in enumerate(matches, start=1)
+        )
+
+    messages = [
+        {
+            "role": "system",
+            "content": (
+                "你是严谨的学习助手。只依据用户提供的课程资料回答，不要编造；"
+                "资料不足时明确说明。每个关键结论句末引用对应来源编号，如 [S1]；"
+                "只能使用实际提供的来源编号。使用简体中文，答案清晰简洁。"
+            ),
+        },
+        {
+            "role": "user",
+            "content": (
+                f"资料片段：\n\n{chr(10).join(contexts)}\n\n"
+                f"问题：{question}"
+            ),
+        },
+    ]
+    return _with_mock_fallback(
+        lambda: _chat(messages),
+        lambda: (
+            "根据资料：\n" + "\n".join(
+                f"[S{index}] {item['summary'] or item['content'][:240]}"
+                for index, item in enumerate(matches, start=1)
+            )
+        ),
+    )
+
+
 def _mock_socratic_reply(kp, user_message: str) -> str:
     """本地辅导兜底：用原文片段抛出追问，不直接给结论。"""
     excerpt = normalize_text(kp.content)[:180]
@@ -625,6 +695,68 @@ def _chat_openai(messages: List[Dict]) -> str:
     if not content:
         raise BizError(ErrorCode.AI_FAILED, "模型返回内容为空", 502)
     return content
+
+
+def embed_texts(texts: List[str]) -> List[List[float]]:
+    """调用可选的 OpenAI-compatible Embeddings 服务。"""
+    cfg = current_app.config
+    model = (cfg.get("EMBEDDING_MODEL") or "").strip()
+    api_key = cfg.get("EMBEDDING_API_KEY") or cfg.get("AI_API_KEY") or ""
+    base_url = cfg.get("EMBEDDING_BASE_URL") or cfg.get("AI_BASE_URL") or ""
+    if not model:
+        return []
+    if not api_key or not base_url:
+        raise BizError(ErrorCode.AI_FAILED, "向量检索已启用，但未配置 Embeddings 服务凭据", 500)
+    if not texts:
+        return []
+    mark_ai_mode("openai-embeddings")
+
+    req = urllib.request.Request(
+        f"{base_url.rstrip('/')}/embeddings",
+        data=json.dumps({"model": model, "input": texts}).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {api_key}",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=cfg.get("AI_TIMEOUT", 60)) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        raise BizError(ErrorCode.AI_FAILED, f"向量服务返回 {exc.code}", 502) from exc
+    except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
+        raise BizError(ErrorCode.AI_FAILED, "向量服务连接失败或响应格式无效", 502) from exc
+
+    rows = body.get("data") if isinstance(body, dict) else None
+    if not isinstance(rows, list) or len(rows) != len(texts):
+        raise BizError(ErrorCode.AI_FAILED, "向量服务响应数量不匹配", 502)
+    if not all(isinstance(row, dict) for row in rows):
+        raise BizError(ErrorCode.AI_FAILED, "向量服务返回了无效条目", 502)
+    indexed_rows = []
+    for fallback_index, row in enumerate(rows):
+        index = row.get("index", fallback_index)
+        if not isinstance(index, int) or index < 0:
+            raise BizError(ErrorCode.AI_FAILED, "向量服务返回了无效索引", 502)
+        indexed_rows.append((index, row))
+    indexed_rows.sort(key=lambda item: item[0])
+    if [index for index, _ in indexed_rows] != list(range(len(texts))):
+        raise BizError(ErrorCode.AI_FAILED, "向量服务返回的索引不完整", 502)
+    vectors = []
+    for _, row in indexed_rows:
+        vector = row.get("embedding")
+        if not isinstance(vector, list) or not vector:
+            raise BizError(ErrorCode.AI_FAILED, "向量服务返回了无效向量", 502)
+        try:
+            values = [float(value) for value in vector]
+        except (TypeError, ValueError) as exc:
+            raise BizError(ErrorCode.AI_FAILED, "向量服务返回了非数值内容", 502) from exc
+        if not all(math.isfinite(value) for value in values):
+            raise BizError(ErrorCode.AI_FAILED, "向量服务返回了非有限数值", 502)
+        vectors.append(values)
+    if len({len(vector) for vector in vectors}) != 1:
+        raise BizError(ErrorCode.AI_FAILED, "向量服务返回的维度不一致", 502)
+    return vectors
 
 
 def _chat_workbuddy(messages: List[Dict]) -> str:
