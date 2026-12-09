@@ -4,8 +4,21 @@
  */
 import { get, post, put, del, upload } from './request'
 import type {
+  AccuracyDetail,
+  AdminAnswer,
+  AdminCheckin,
+  AdminCourse,
+  AdminDocument,
+  AdminFriendship,
+  AdminKnowledgePoint,
+  AdminOverview,
+  AdminPage,
+  AdminQuestion,
+  AdminUser,
+  AnswerDetails,
   AnswerResult,
   AskResult,
+  CheckinDates,
   ChatConversation,
   ChatHistory,
   ChatMessage,
@@ -53,6 +66,37 @@ import type {
   TutorSession,
   UploadResult
 } from '../types/api'
+
+/**
+ * 全站管理员后台：独立于登录态的 X-Admin-Key 鉴权。
+ * 密钥由使用者在后台页面输入，不写入源码或本地缓存。
+ */
+export const adminApi = {
+  overview: (key: string) =>
+    get<AdminOverview>('/admin/overview', undefined, { header: { 'X-Admin-Key': key } }),
+  users: (key: string, keyword = '', page = 1, today = false) =>
+    get<AdminPage<AdminUser>>('/admin/users', { keyword, page, today }, { header: { 'X-Admin-Key': key } }),
+  courses: (key: string, keyword = '', page = 1) =>
+    get<AdminPage<AdminCourse>>('/admin/courses', { keyword, page }, { header: { 'X-Admin-Key': key } }),
+  documents: (key: string, keyword = '', page = 1) =>
+    get<AdminPage<AdminDocument>>('/admin/documents', { keyword, page }, { header: { 'X-Admin-Key': key } }),
+  knowledgePoints: (key: string, keyword = '', page = 1) =>
+    get<AdminPage<AdminKnowledgePoint>>('/admin/knowledge-points', { keyword, page }, { header: { 'X-Admin-Key': key } }),
+  questions: (key: string, keyword = '', page = 1) =>
+    get<AdminPage<AdminQuestion>>('/admin/questions', { keyword, page }, { header: { 'X-Admin-Key': key } }),
+  answers: (key: string, keyword = '', page = 1, today = false) =>
+    get<AdminPage<AdminAnswer>>('/admin/answers', { keyword, page, today }, { header: { 'X-Admin-Key': key } }),
+  checkins: (key: string, keyword = '', page = 1, today = false) =>
+    get<AdminPage<AdminCheckin>>('/admin/checkins', { keyword, page, today }, { header: { 'X-Admin-Key': key } }),
+  friendships: (key: string, keyword = '', page = 1) =>
+    get<AdminPage<AdminFriendship>>('/admin/friendships', { keyword, page }, { header: { 'X-Admin-Key': key } }),
+  removeUser: (key: string, id: number) =>
+    del<{ deleted: boolean; id: number }>(`/admin/users/${id}`, undefined, { header: { 'X-Admin-Key': key } }),
+  removeCourse: (key: string, id: number) =>
+    del<{ deleted: boolean; id: number }>(`/admin/courses/${id}`, undefined, { header: { 'X-Admin-Key': key } }),
+  removeDocument: (key: string, id: number) =>
+    del<{ deleted: boolean; id: number }>(`/admin/documents/${id}`, undefined, { header: { 'X-Admin-Key': key } })
+}
 
 export const authApi = {
   /** 测试登录：nickname → { token, user } */
@@ -162,6 +206,12 @@ export const statsApi = {
   summary: () => get<StatsSummary>('/statistics/summary'),
   /** 阶段学情报告，默认近 7 天 */
   report: (days = 7) => get<StudyReport>(`/statistics/report?days=${days}`),
+  /** 学习日历：已学习日期列表 */
+  checkinDates: () => get<CheckinDates>('/statistics/checkins'),
+  /** 指定日期答题明细，默认今天 */
+  answerDetails: (date?: string) => get<AnswerDetails>('/statistics/answers', date ? { date } : undefined),
+  /** 总正确率详情：按课程、知识点分解 */
+  accuracyDetail: () => get<AccuracyDetail>('/statistics/accuracy'),
   checkin: () => post<CheckinResult>('/checkin')
 }
 
@@ -181,10 +231,12 @@ export const studyApi = {
   exam: (examId: number) => get<MockExam>(`/mock-exams/${examId}`),
   submitExam: (examId: number, answers: Array<{ question_id: number; answer: string }>) =>
     post<MockExam>(`/mock-exams/${examId}/submit`, { answers }),
-  createTutorSession: (knowledgeId: number) =>
-    post<TutorSession>(`/knowledge/${knowledgeId}/tutor-sessions`, {
-      knowledge_point_id: knowledgeId
-    }),
+  /** 创建/恢复辅导会话：默认复用该知识点最近一次会话，forceNew 时强制新建。 */
+  createTutorSession: (knowledgeId: number, opts: { forceNew?: boolean } = {}) =>
+    post<TutorSession>(
+      `/knowledge/${knowledgeId}/tutor-sessions${opts.forceNew ? '?new=1' : ''}`,
+      { knowledge_point_id: knowledgeId }
+    ),
   tutorSession: (sessionId: number) => get<TutorSession>(`/tutor-sessions/${sessionId}`),
   sendTutorMessage: (sessionId: number, message: string) =>
     post<{ user_message: string; reply: string; session: TutorSession }>(

@@ -4,7 +4,7 @@
  */
 
 export type DocStatus = 'uploaded' | 'parsing' | 'parsed' | 'failed'
-export type QuestionType = 'single' | 'multiple' | 'boolean' | 'fill'
+export type QuestionType = 'single' | 'multiple' | 'boolean' | 'fill' | 'essay'
 export type Difficulty = 'easy' | 'medium' | 'hard'
 export type ReviewResult = 'know' | 'unknown'
 
@@ -214,6 +214,155 @@ export interface StatsSummary {
   points: number
   today_points: number
   courses: CourseProgress[]
+}
+
+/** 学习日历：已学习（打卡）日期，供统计卡跳转的日历视图使用 */
+export interface CheckinDates {
+  dates: string[]
+  total: number
+  streak_days: number
+}
+
+/** 指定日期答题明细 */
+export interface AnswerDetails {
+  date: string
+  total: number
+  correct: number
+  correct_rate: number
+  items: Array<{
+    id: number
+    answered_at: string | null
+    is_correct: boolean
+    user_answer: string
+    question_text: string
+    knowledge_title: string
+    course_name: string
+  }>
+}
+
+/** 总正确率分解：整体 / 按课程 / 按知识点 */
+export interface AccuracyDetail {
+  total: number
+  correct: number
+  correct_rate: number
+  by_course: Array<{ id: number; name: string; answered: number; correct: number; correct_rate: number }>
+  by_knowledge: Array<{ id: number; name: string; answered: number; correct: number; correct_rate: number }>
+}
+
+/** 全站管理员后台：密钥鉴权，跨所有用户统计与管理。 */
+export interface AdminOverview {
+  users: number
+  courses: number
+  documents: number
+  knowledge_points: number
+  questions: number
+  answer_records: number
+  review_tasks: number
+  checkins: number
+  favorites: number
+  friendships: number
+  chat_conversations: number
+  tutor_sessions: number
+  mock_exams: number
+  total_points: number
+  new_users_today: number
+  answers_today: number
+  checkins_today: number
+  correct_rate: number
+}
+
+export interface AdminUser {
+  id: number
+  nickname: string
+  has_openid: boolean
+  points: number
+  courses: number
+  documents: number
+  answers: number
+  checkins: number
+  created_at: string | null
+}
+
+export interface AdminCourse {
+  id: number
+  name: string
+  owner: string
+  user_id: number
+  documents: number
+  deleted: boolean
+  created_at: string | null
+}
+
+export interface AdminDocument {
+  id: number
+  filename: string
+  course_id: number
+  course_name: string
+  owner: string
+  status: string
+  file_format: string
+  page_count: number
+  deleted: boolean
+  created_at: string | null
+}
+
+export interface AdminKnowledgePoint {
+  id: number
+  title: string
+  document_id: number
+  filename: string
+  course_name: string
+  owner: string
+  questions: number
+  page_start: number
+  page_end: number
+}
+
+export interface AdminQuestion {
+  id: number
+  question_type: string
+  difficulty: string
+  question_text: string
+  knowledge_point: string
+  filename: string
+  owner: string
+  source_type: string
+}
+
+export interface AdminAnswer {
+  id: number
+  user_id: number
+  nickname: string
+  question_type: string
+  question_text: string
+  knowledge_point: string
+  is_correct: boolean
+  answered_at: string | null
+}
+
+export interface AdminCheckin {
+  id: number
+  user_id: number
+  nickname: string
+  checkin_date: string | null
+  created_at: string | null
+}
+
+export interface AdminFriendship {
+  id: number
+  user_id: number
+  user: string
+  friend_id: number
+  friend: string
+  status: string
+  created_at: string | null
+}
+
+export interface AdminPage<T> {
+  items: T[]
+  total: number
+  page: number
+  size: number
 }
 
 /** 阶段学情报告：纯本地聚合，无云端个性化推荐 */

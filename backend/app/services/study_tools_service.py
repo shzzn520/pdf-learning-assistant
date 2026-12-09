@@ -384,8 +384,27 @@ def submit_mock_exam(exam_id: int, user_id: int, answers: list) -> dict:
     return _exam_dict(exam)
 
 
-def create_tutor_session(knowledge_point_id: int, user_id: int) -> dict:
+def create_tutor_session(
+    knowledge_point_id: int, user_id: int, reuse: bool = True
+) -> dict:
+    """创建辅导会话；默认复用同一知识点上最近一次会话。
+
+    这样前端即使在「退出页面 / 换设备 / 清掉本地缓存」后重新点开同一知识点，
+    也能直接续上服务端保存的历史对话；需要开新话题时传 reuse=False。
+    """
     kp = get_owned_knowledge(knowledge_point_id, user_id)
+    if reuse:
+        latest = db.session.execute(
+            db.select(TutorSession)
+            .where(
+                TutorSession.user_id == user_id,
+                TutorSession.knowledge_point_id == kp.id,
+            )
+            .order_by(TutorSession.updated_at.desc(), TutorSession.id.desc())
+            .limit(1)
+        ).scalars().first()
+        if latest is not None:
+            return get_tutor_session(latest.id, user_id)
     session = TutorSession(
         user_id=user_id,
         knowledge_point_id=kp.id,

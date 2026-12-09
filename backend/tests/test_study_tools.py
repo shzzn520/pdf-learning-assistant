@@ -160,6 +160,43 @@ def test_socratic_tutor_keeps_the_latest_context(client, auth, monkeypatch):
     assert captured["message"] == "最新问题"
 
 
+def test_tutor_session_reuses_latest_until_forced_new(client, auth):
+    """退出再进入同一知识点应续上原会话；只有显式 ?new=1 才新建。"""
+    _, _, kp_id = _course_with_knowledge(client, auth)
+
+    first = client.post(
+        f"/api/v1/knowledge/{kp_id}/tutor-sessions",
+        json={"knowledge_point_id": kp_id},
+        headers=auth,
+    ).get_json()["data"]
+    client.post(
+        f"/api/v1/tutor-sessions/{first['id']}/messages",
+        json={"message": "第一步该怎么推？"},
+        headers=auth,
+    )
+
+    # 二次进入：应返回同一段会话，并带出历史消息
+    again = client.post(
+        f"/api/v1/knowledge/{kp_id}/tutor-sessions",
+        json={"knowledge_point_id": kp_id},
+        headers=auth,
+    ).get_json()["data"]
+    assert again["id"] == first["id"]
+    assert len(again["messages"]) == 2
+
+    # 显式重新开始：换一段空会话，旧会话仍保留
+    fresh = client.post(
+        f"/api/v1/knowledge/{kp_id}/tutor-sessions?new=1",
+        json={"knowledge_point_id": kp_id},
+        headers=auth,
+    ).get_json()["data"]
+    assert fresh["id"] != first["id"]
+    assert fresh["messages"] == []
+    assert client.get(
+        f"/api/v1/tutor-sessions/{first['id']}", headers=auth
+    ).get_json()["data"]["messages"]
+
+
 def test_document_notes_validate_source_and_support_edit_delete(client, auth):
     _, document_id, _ = _course_with_knowledge(client, auth)
 

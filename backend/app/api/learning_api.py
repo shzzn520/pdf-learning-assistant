@@ -1,6 +1,6 @@
 """学习工具接口：记忆卡片、图谱、模拟考、苏格拉底辅导、笔记和专注。"""
 
-from flask import Blueprint
+from flask import Blueprint, request
 
 from ..errors import BizError, ErrorCode
 from ..schemas import (
@@ -88,7 +88,11 @@ def create_tutor_session(knowledge_id: int):
     data = json_body(TutorSessionCreateIn)
     if data.knowledge_point_id != knowledge_id:
         raise BizError(ErrorCode.VALIDATION, "路径知识点与请求体不一致", 422)
-    return ok(study_tools_service.create_tutor_session(knowledge_id, user.id))
+    # 默认复用该知识点最近一次会话，?new=1 时强制新建（用于“重新开始”）
+    reuse = request.args.get("new") not in ("1", "true", "yes")
+    return ok(study_tools_service.create_tutor_session(
+        knowledge_id, user.id, reuse=reuse
+    ))
 
 
 @bp.get("/tutor-sessions/<int:session_id>")
