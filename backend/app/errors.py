@@ -25,6 +25,7 @@ class ErrorCode:
     ALREADY_FRIEND = 1013    # 已是好友 / 不能加自己
     CHAT_NOT_FOUND = 1014    # 会话不存在
     NOT_FRIENDS = 1015       # 对方不是好友，不能聊天
+    IMAGE_REJECTED = 1016    # 图片内容不符合学习资料规范
     INTERNAL = 1500          # 未预期异常（不泄露堆栈）
 
 

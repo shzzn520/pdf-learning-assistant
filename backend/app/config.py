@@ -37,6 +37,11 @@ class Config:
     # 测试登录开关：答辩演示/开发环境默认 1；生产必须设为 0
     TEST_LOGIN_ENABLED = os.getenv("TEST_LOGIN_ENABLED", "1") == "1"
 
+    # 全站管理员后台密钥：留空则后台完全关闭（接口统一返回 FORBIDDEN）。
+    # 与用户体系解耦——不新增 is_admin 字段、不改动任何现有账号，
+    # 仅凭 X-Admin-Key 请求头鉴权。生产必须显式配置。
+    ADMIN_KEY = os.getenv("ADMIN_KEY", "")
+
     # 文档解析是否后台异步执行：默认开启，上传请求不再等待解析完成。
     # 关闭时退回同步解析（用于单测与资源受限环境）。
     PARSE_ASYNC = os.getenv("PARSE_ASYNC", "1") == "1"
@@ -63,6 +68,8 @@ class Config:
     AI_FALLBACK_TO_MOCK = os.getenv("AI_FALLBACK_TO_MOCK", "1") == "1"
     # 填空精确失配时是否调用模型判定语义等价（默认关闭以控制延迟；开启需真实模型）
     FILL_SEMANTIC_JUDGE = os.getenv("FILL_SEMANTIC_JUDGE", "0") == "1"
+    # 简答题语义判分（默认开启；模型不可用时按关键词覆盖度兜底）
+    ESSAY_SEMANTIC_JUDGE = os.getenv("ESSAY_SEMANTIC_JUDGE", "1") == "1"
 
     # WorkBuddy 云服务（免密钥大模型）。publicConfig 由 workbuddy_cloud_service 工具返回，
     # 只需写入环境变量；发布密钥只标识应用，本身不含权限，可放在服务端配置中。
@@ -74,6 +81,15 @@ class Config:
 
     # 单页文本切分粒度（字符数），用于 mock 知识点抽取
     CHUNK_SIZE = int(os.getenv("CHUNK_SIZE", "600"))
+
+    # RAG 检索（抑制模型幻觉）：真实模型链路先用 BM25 召回原文片段，
+    # 再强制模型引用原文，最后逐字校验引用是否真实。
+    # 关闭后退回「整段正文塞 prompt」的旧行为，便于对比效果与排障。
+    RAG_ENABLED = os.getenv("RAG_ENABLED", "1") == "1"
+    # 召回片段数：太少证据不足，太多挤占上下文且引入噪声，6 是经验值
+    RAG_TOP_K = int(os.getenv("RAG_TOP_K", "6"))
+    # 单个片段字数：与中文句子平均长度匹配，240 字约 2~3 句
+    RAG_CHUNK_SIZE = int(os.getenv("RAG_CHUNK_SIZE", "240"))
 
     # 微信小程序（订阅消息 / code2session）。三项都填齐才会真正下发通知，
     # 缺任意一项时相关接口返回 configured=false，前端降级为「仅记录本地偏好」。

@@ -1,9 +1,10 @@
-"""判分服务：四种题型各自一套比对规则（档案「判分规则」决策）。
+"""判分服务：五种题型各自一套比对规则（档案「判分规则」决策）。
 
 - 单选：精确比对（支持传字母 A 或选项全文）
 - 多选：排序后比对集合
 - 填空：归一化 + 别名表 + 可选 AI 语义等价判定
 - 判断：正确/错误归一化后比对
+- 简答：语义等价判定（默认开启），模型不可用时按关键词覆盖度兜底
 """
 
 import re
@@ -106,12 +107,12 @@ def _fill_equal(correct: str, user_answer: str, question) -> bool:
     return _semantic_equal(correct, user_answer, question)
 
 
-def _semantic_equal(correct: str, user_answer: str, question) -> bool:
+def _semantic_equal(correct: str, user_answer: str, question, kind: str = "填空") -> bool:
     """调用模型判定语义等价；只接受严格 JSON true，失败按不准确处理。"""
     from . import ai_service      # 延迟导入，避免服务层循环依赖
 
     prompt = (
-        "判断学生的填空题答案与标准答案是否语义等价（同义、简称、单位换算均可）。"
+        f"判断学生的{kind}题答案与标准答案是否语义等价（同义、简称、表述不同但要点一致均可）。"
         "只输出 JSON：{\"equivalent\": true 或 false}。\n"
         f"题目：{getattr(question, 'question_text', '')}\n"
         f"标准答案：{correct}\n学生答案：{user_answer}"
@@ -136,7 +137,44 @@ def judge(question, user_answer: str) -> bool:
         return _judge_multiple(correct, user_answer, options)
     if qtype == "boolean":
         return _judge_boolean(correct, user_answer)
+    if qtype == "essay":
+        return _essay_equal(correct, user_answer, question)
     return _fill_equal(correct, user_answer, question)   # fill
+
+
+def _essay_equal(correct: str, user_answer: str, question) -> bool:
+    """简答判分：关键词覆盖度初筛 → 可选 AI 语义等价。
+
+    简答题答案是自由文本，无法精确匹配，因此以语义判分为主。
+    配置 ESSAY_SEMANTIC_JUDGE 默认开启；模型不可用时按要点关键词覆盖度兜底，
+    避免演示环境因模型故障把所有作答判错。
+    """
+    coverage = _keyword_coverage(correct, user_answer)
+    if coverage < 0.3:
+        return False
+    enabled = not has_app_context() or current_app.config.get("ESSAY_SEMANTIC_JUDGE", True)
+    if not enabled:
+        return True
+    semantic = _semantic_equal(correct, user_answer, question, kind="简答")
+    # 模型判定为不等价时按覆盖率兜底：要点高度覆盖仍算对，避免模型故障误判
+    return semantic or coverage >= 0.6
+
+
+def _keyword_coverage(correct: str, user_answer: str) -> float:
+    """要点覆盖度：中文无空格，按 2 字滑窗切分标准答案，统计学生答案命中的比例。
+
+    例如标准答案「缓存一致性要求多个副本对外表现一致」，
+    学生答「多个副本对外表现一致」可命中约 60% 的 2-gram，判定为相关。
+    """
+    expected = _norm_keep_space(correct)
+    actual = _norm_keep_space(user_answer)
+    if len(expected) < 2:
+        return 1.0 if expected and expected in actual else 0.0
+    grams = {expected[i:i + 2] for i in range(len(expected) - 1)}
+    if not grams:
+        return 1.0
+    hit = sum(1 for gram in grams if gram in actual)
+    return hit / len(grams)
 
 
 def _judge_single(correct: str, user_answer: str, options: List[str]) -> bool:

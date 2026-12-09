@@ -29,6 +29,30 @@ def report():
     return ok(stats_service.report(user.id, days))
 
 
+@bp.get("/statistics/checkins")
+@login_required
+def checkins():
+    """GET /statistics/checkins  日历视图：已学习日期列表"""
+    user = current_user()
+    return ok(stats_service.checkin_dates(user.id))
+
+
+@bp.get("/statistics/answers")
+@login_required
+def answers():
+    """GET /statistics/answers?date=YYYY-MM-DD  答题明细（默认今天）"""
+    user = current_user()
+    return ok(stats_service.answer_details(user.id, request.args.get("date")))
+
+
+@bp.get("/statistics/accuracy")
+@login_required
+def accuracy():
+    """GET /statistics/accuracy  总正确率分解（按课程、知识点）"""
+    user = current_user()
+    return ok(stats_service.accuracy_detail(user.id))
+
+
 @bp.post("/checkin")
 @login_required
 def checkin():

@@ -1,5 +1,6 @@
 """接口蓝图注册：全部挂在 /api/v1 下（AGENTS 后端规范）。"""
 
+from .admin_api import bp as admin_bp
 from .auth_api import bp as auth_bp
 from .chat_api import bp as chat_bp
 from .course_api import bp as course_bp
@@ -13,6 +14,7 @@ from .social_api import bp as social_bp
 from .stats_api import bp as stats_bp
 
 BLUEPRINTS = (
+    admin_bp,
     auth_bp,
     chat_bp,
     course_bp,

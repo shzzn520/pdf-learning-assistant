@@ -1,7 +1,7 @@
 """学习统计与打卡服务。"""
 
-from datetime import date, timedelta
-from typing import List
+from datetime import date, datetime, time, timedelta
+from typing import List, Optional
 
 from ..extensions import db
 from ..models import (
@@ -114,6 +114,117 @@ def summary(user_id: int) -> dict:
         "points": int((user.points if user else 0) or 0),
         "today_points": int(today_points or 0),
         "courses": course_progress,
+    }
+
+
+def checkin_dates(user_id: int) -> dict:
+    """日历视图数据：已打卡（已学习）日期、累计天数与连续天数。"""
+    dates = _checked_dates(user_id)
+    return {
+        "dates": [item.isoformat() for item in dates],
+        "total": len(dates),
+        "streak_days": _streak(dates),
+    }
+
+
+def answer_details(user_id: int, day: Optional[str] = None) -> dict:
+    """指定日期的答题明细（默认今天），供「今日答题」统计卡跳转的详情页使用。"""
+    try:
+        target = date.fromisoformat(day) if day else utcnow().date()
+    except (TypeError, ValueError):
+        target = utcnow().date()
+    start_at = datetime.combine(target, time.min)
+    end_at = start_at + timedelta(days=1)
+
+    # 一次 join 取出展示所需字段，避免逐条查询题目/知识点/课程（N+1）。
+    rows = db.session.execute(
+        db.select(
+            AnswerRecord.id,
+            AnswerRecord.answered_at,
+            AnswerRecord.is_correct,
+            AnswerRecord.user_answer,
+            Question.question_text,
+            KnowledgePoint.title,
+            Course.name,
+        )
+        .join(Question, Question.id == AnswerRecord.question_id)
+        .join(KnowledgePoint, KnowledgePoint.id == Question.knowledge_point_id)
+        .join(Document, Document.id == KnowledgePoint.document_id)
+        .join(Course, Course.id == Document.course_id)
+        .where(
+            AnswerRecord.user_id == user_id,
+            AnswerRecord.answered_at >= start_at,
+            AnswerRecord.answered_at < end_at,
+        )
+        .order_by(AnswerRecord.answered_at.desc())
+    ).all()
+
+    items = [
+        {
+            "id": int(row.id),
+            "answered_at": row.answered_at.isoformat() if row.answered_at else None,
+            "is_correct": bool(row.is_correct),
+            "user_answer": row.user_answer,
+            "question_text": row.question_text,
+            "knowledge_title": row.title,
+            "course_name": row.name,
+        }
+        for row in rows
+    ]
+    correct = sum(1 for item in items if item["is_correct"])
+    return {
+        "date": target.isoformat(),
+        "total": len(items),
+        "correct": correct,
+        "correct_rate": round(correct / len(items), 3) if items else 0.0,
+        "items": items,
+    }
+
+
+def accuracy_detail(user_id: int) -> dict:
+    """总正确率详情：整体、按课程、按知识点的正确率聚合（本地统计）。"""
+    rows = db.session.execute(
+        db.select(
+            Course.id.label("course_id"),
+            Course.name.label("course_name"),
+            KnowledgePoint.id.label("kp_id"),
+            KnowledgePoint.title.label("kp_title"),
+            AnswerRecord.is_correct,
+        )
+        .join(Question, Question.id == AnswerRecord.question_id)
+        .join(KnowledgePoint, KnowledgePoint.id == Question.knowledge_point_id)
+        .join(Document, Document.id == KnowledgePoint.document_id)
+        .join(Course, Course.id == Document.course_id)
+        .where(AnswerRecord.user_id == user_id)
+    ).all()
+
+    total = len(rows)
+    correct = sum(1 for row in rows if row.is_correct)
+
+    def _aggregate(key) -> List[dict]:
+        buckets: dict = {}
+        for row in rows:
+            bucket = buckets.setdefault(key(row), {"answered": 0, "correct": 0})
+            bucket["answered"] += 1
+            bucket["correct"] += int(bool(row.is_correct))
+        result = []
+        for ident, value in buckets.items():
+            answered = value["answered"]
+            result.append({
+                "id": ident[0],
+                "name": ident[1],
+                "answered": answered,
+                "correct": value["correct"],
+                "correct_rate": round(value["correct"] / answered, 3) if answered else 0.0,
+            })
+        return sorted(result, key=lambda item: item["answered"], reverse=True)
+
+    return {
+        "total": total,
+        "correct": correct,
+        "correct_rate": round(correct / total, 3) if total else 0.0,
+        "by_course": _aggregate(lambda row: (row.course_id, row.course_name)),
+        "by_knowledge": _aggregate(lambda row: (row.kp_id, row.kp_title))[:10],
     }
 
 
