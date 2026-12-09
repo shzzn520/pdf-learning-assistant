@@ -11,6 +11,7 @@ from typing import Optional
 
 from sqlalchemy.exc import IntegrityError
 
+from ..clock import local_day_bounds, local_today
 from ..errors import BizError, ErrorCode
 from ..extensions import db
 from ..models import PointLedger, User, utcnow
@@ -104,7 +105,8 @@ def summary(user_id: int, limit: int = 20) -> dict:
     if user is None:
         raise BizError(ErrorCode.AUTH, "用户不存在", 401)
 
-    day_start = utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+    # 「今日获得」按本地日（UTC+8）起点换算成 UTC 时间，避免凌晨 0–8 点统计到昨天
+    day_start, _ = local_day_bounds(local_today())
     today_points = db.session.execute(
         db.select(db.func.coalesce(db.func.sum(PointLedger.amount), 0)).where(
             PointLedger.user_id == user_id,

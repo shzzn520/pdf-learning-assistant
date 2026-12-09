@@ -2,7 +2,8 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
 import { onShow, onPullDownRefresh } from '@dcloudio/uni-app'
-import { statsApi, notificationApi } from '../../api'
+import { statsApi, notificationApi, socialApi } from '../../api'
+import { navigateWithSource } from '../../utils/nav'
 import { useUserStore } from '../../stores/user'
 import type { StatsSummary, NotifyStatus } from '../../types/api'
 import CountUp from '../../components/animate/CountUp.vue'
@@ -114,6 +115,8 @@ const stats = ref<StatsSummary>({
   recommendations: []
 })
 const loading = ref(true)
+/** 待确认好友申请数：驱动「好友与排行榜」入口红点 */
+const friendRequestCount = ref(0)
 
 const accuracy = computed(() => Math.round((stats.value.correct_rate || 0) * 100))
 const totalDocuments = computed(() =>
@@ -132,6 +135,13 @@ async function load() {
     /* 已提示 */
   } finally {
     loading.value = false
+  }
+  /* 红点数独立加载：失败不影响主统计 */
+  try {
+    const requests = await socialApi.friendRequests()
+    friendRequestCount.value = (requests || []).length
+  } catch (e) {
+    /* 申请数获取失败时保留原值，不打断页面 */
   }
 }
 
@@ -196,6 +206,12 @@ function goReport() {
   uni.navigateTo({ url: '/pages/study-tools/report' })
 }
 
+/** 累计学习天数 / 连续打卡天数卡：进入学习日历，携带来源以便返回个人中心。 */
+const activeStatCard = ref<'study' | 'streak' | ''>('')
+function goCalendarCard(kind: 'study' | 'streak'): void {
+  activeStatCard.value = kind
+  navigateWithSource('/pages/stats/calendar')
+}
 function logout() {
   uni.showModal({
     title: '退出登录',
@@ -234,13 +250,23 @@ function logout() {
     <FadeIn :trigger="pageTick" :delay="140">
       <!-- 核心数据 -->
       <view class="grid-2">
-        <view class="stat-card">
+        <view
+          class="stat-card is-tappable"
+          :class="{ selected: activeStatCard === 'study' }"
+          hover-class="stat-hover"
+          @tap="goCalendarCard('study')"
+        >
           <view class="stat-num"><CountUp :to="stats.study_days" :duration="2" :trigger="pageTick" /></view>
-          <view class="stat-label">累计学习天数</view>
+          <view class="stat-label">累计学习天数<text class="stat-go">›</text></view>
         </view>
-        <view class="stat-card is-accent">
+        <view
+          class="stat-card is-accent is-tappable"
+          :class="{ selected: activeStatCard === 'streak' }"
+          hover-class="stat-hover"
+          @tap="goCalendarCard('streak')"
+        >
           <view class="stat-num"><CountUp :to="stats.streak_days" :duration="2" :trigger="pageTick" /></view>
-          <view class="stat-label">连续打卡天数</view>
+          <view class="stat-label">连续打卡天数<text class="stat-go">›</text></view>
         </view>
         <view class="stat-card is-tap" @tap="goSaved">
           <view class="stat-num"><CountUp :to="stats.favorite_count" :duration="2" :trigger="pageTick" /></view>
@@ -313,11 +339,17 @@ function logout() {
         <view class="list-item" hover-class="list-item-hover" @tap="goSocial">
           <view class="icon-box icon-box-accent"><wd-icon name="user" size="32rpx" color="#7c3aed" /></view>
           <view class="li-main">
-            <view class="entry-name">好友与排行榜</view>
-            <view class="entry-sub">{{ stats.points }} 积分 · 添加好友一起比排名</view>
+            <view class="entry-name">
+              好友与排行榜
+              <text v-if="friendRequestCount > 0" class="entry-badge">{{ friendRequestCount }}</text>
+            </view>
+            <view class="entry-sub">
+              {{ friendRequestCount > 0 ? `${friendRequestCount} 条好友申请待处理 · ${stats.points} 积分` : `${stats.points} 积分 · 添加好友一起比排名` }}
+            </view>
           </view>
           <wd-icon name="chevron-right" size="28rpx" color="#9ca3af" />
         </view>
+
       </view>
     </FadeIn>
 
@@ -381,6 +413,28 @@ function logout() {
 .stat-card.is-tap:active {
   transform: scale(0.985);
   background: $bg-muted;
+}
+/* 可点击统计卡：悬停/点击/选中三级反馈 */
+.stat-card.is-tappable { cursor: pointer; }
+.stat-go { margin-left: 6rpx; color: $text-faint; font-size: $fs-caption; }
+.stat-card.is-tappable.selected {
+  border-color: $primary;
+  background: $primary-lighter;
+  box-shadow: 0 8rpx 22rpx rgba(79, 70, 229, 0.16);
+}
+.stat-card.is-tappable.selected::after {
+  content: '✓'; position: absolute; top: 10rpx; right: 12rpx;
+  width: 30rpx; height: 30rpx; line-height: 30rpx; text-align: center;
+  border-radius: 999rpx; background: $primary; color: $text-inverse;
+  font-size: 20rpx; font-weight: 700;
+}
+.stat-hover { transform: scale(0.97); opacity: 0.92; }
+@media (hover: hover) and (pointer: fine) {
+  .stat-card.is-tappable:hover { border-color: $primary; transform: translateY(-4rpx); box-shadow: $shadow-float; }
+  .stat-card.is-tappable:hover .stat-go { color: $primary; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .stat-card.is-tappable:hover, .stat-hover { transform: none; }
 }
 .avatar-lg {
   width: 112rpx;
@@ -447,6 +501,14 @@ function logout() {
   font-size: $fs-body;
   font-weight: 600;
   color: $text-main;
+}
+/* 好友申请红点：数字角标 */
+.entry-badge {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 32rpx; height: 32rpx; padding: 0 8rpx; margin-left: 10rpx;
+  border-radius: 999rpx; background: $danger; color: $text-inverse;
+  font-size: 20rpx; font-weight: 700; vertical-align: middle;
+  box-shadow: 0 2rpx 8rpx rgba(220, 38, 38, 0.28);
 }
 .entry-sub {
   margin-top: 4rpx;

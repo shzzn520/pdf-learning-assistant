@@ -54,7 +54,7 @@ def _init_cors(app: Flask) -> None:
             # 命中白名单才回显该 Origin；未命中则不设置 Allow-Origin（浏览器自然拦截）
             response.headers["Access-Control-Allow-Origin"] = origin
             response.headers.add("Vary", "Origin")
-        response.headers["Access-Control-Allow-Headers"] = "Content-Type,Authorization"
+        response.headers["Access-Control-Allow-Headers"] = "Content-Type,Authorization,X-Admin-Key"
         response.headers["Access-Control-Allow-Methods"] = "GET,POST,PUT,DELETE,OPTIONS"
         return response
 

@@ -3,8 +3,9 @@
 import { ref, computed } from 'vue'
 import { onLoad, onShow, onPullDownRefresh, onUnload } from '@dcloudio/uni-app'
 import { courseApi, documentApi } from '../../api'
-import { MAX_UPLOAD_MB } from '../../api/config'
+import { ERR, MAX_UPLOAD_MB } from '../../api/config'
 import { DOC_STATUS_TEXT, fileSize, fromNow } from '../../utils/format'
+import { IMAGE_BLOCK_MESSAGE, isBlockedImageName } from '../../utils/imageFilter'
 import FadeIn from '../../components/animate/FadeIn.vue'
 import type { CourseDetail, DocumentItem } from '../../types/api'
 
@@ -134,6 +135,7 @@ onPullDownRefresh(async () => {
 
 /** 支持的文档格式：PDF / Word(.docx) / Markdown(.md) / 纯文本(.txt) / 图片。 */
 const ACCEPTED_EXT = ['pdf', 'docx', 'md', 'txt', 'png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif']
+const IMAGE_EXT = ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif']
 const ACCEPT_HINT = 'PDF、Word、Markdown、纯文本或图片'
 
 /** H5 端判定：uni-app H5 运行时没有 chooseMessageFile，必须走原生 file input。 */
@@ -184,6 +186,10 @@ function getH5FileInput(): HTMLInputElement {
       uni.showToast({ title: `文件不能超过 ${MAX_UPLOAD_MB}MB`, icon: 'none' })
       return
     }
+    if (IMAGE_EXT.includes(ext) && isBlockedImageName(file.name)) {
+      uni.showToast({ title: IMAGE_BLOCK_MESSAGE, icon: 'none' })
+      return
+    }
     doUpload({ path: '', size: file.size, name: file.name, nativeFile: file })
   })
   document.body.appendChild(input)
@@ -213,6 +219,10 @@ function chooseFromChat(): void {
       }
       if (file.size > MAX_UPLOAD_MB * 1024 * 1024) {
         uni.showToast({ title: `文件不能超过 ${MAX_UPLOAD_MB}MB`, icon: 'none' })
+        return
+      }
+      if (IMAGE_EXT.includes(ext) && isBlockedImageName(name)) {
+        uni.showToast({ title: IMAGE_BLOCK_MESSAGE, icon: 'none' })
         return
       }
       doUpload(file)
@@ -252,6 +262,11 @@ async function doUpload(file: {
   name?: string
   nativeFile?: File
 }): Promise<void> {
+  // 统一兜底：任何入口的图片都先做一次文件名过滤
+  if (file.name && isBlockedImageName(file.name)) {
+    uni.showToast({ title: IMAGE_BLOCK_MESSAGE, icon: 'none' })
+    return
+  }
   uploading.value = true
   uni.showLoading({ title: '上传并解析中…', mask: true })
   try {
@@ -277,7 +292,9 @@ async function doUpload(file: {
     await load()
   } catch (e) {
     uni.hideLoading()
-    if (e.message && e.message !== 'upload') {
+    if (e.code === ERR.IMAGE_REJECTED) {
+      uni.showToast({ title: IMAGE_BLOCK_MESSAGE, icon: 'none' })
+    } else if (e.message && e.message !== 'upload') {
       uni.showToast({ title: e.message, icon: 'none' })
     }
   } finally {

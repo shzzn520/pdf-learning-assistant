@@ -2,6 +2,9 @@
 
 from conftest import make_pdf, upload_pdf
 
+from app.extensions import db
+from app.models import Question
+
 
 def _seed_doc_with_kp(client, auth, course_name="操作系统", text="Process scheduling and deadlock prevention in OS."):
     c_resp = client.post("/api/v1/courses", json={"name": course_name}, headers=auth)
@@ -81,8 +84,10 @@ def test_mistake_variant_generation(client, auth, other_auth):
     )
     q_id = gen_resp.get_json()["data"]["questions"][0]["id"]
 
-    # 生成错题记录
-    client.post(f"/api/v1/questions/{q_id}/answer", json={"answer": "WRONG_OPTION"}, headers=auth)
+    # 生成错题记录（提交一个合法但错误的选项；非法选项会被 422 拦截）
+    question = db.session.get(Question, q_id)
+    wrong = "B" if question.answer_text != "B" else "C"
+    client.post(f"/api/v1/questions/{q_id}/answer", json={"answer": wrong}, headers=auth)
 
     # 变式巩固：返回新题且不下发答案（防作弊）
     v_resp = client.post(f"/api/v1/mistakes/{q_id}/variant", headers=auth)

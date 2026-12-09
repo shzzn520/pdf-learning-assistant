@@ -14,7 +14,7 @@ const submitting = ref(false)
 const count = ref(10)
 const duration = ref(30)
 const difficulty = ref<Difficulty>('medium')
-const types = ref<QuestionType[]>(['single', 'multiple', 'boolean', 'fill'])
+const types = ref<QuestionType[]>(['single', 'multiple', 'boolean', 'fill', 'essay'])
 const answers = ref<Record<number, string>>({})
 const secondsLeft = ref(0)
 let timer: ReturnType<typeof setInterval> | null = null
@@ -235,7 +235,7 @@ function restart(): void {
         </view>
         <view class="group-title mt">题型</view>
         <view class="choices">
-          <view v-for="item in [{ value: 'single', label: '单选' }, { value: 'multiple', label: '多选' }, { value: 'boolean', label: '判断' }, { value: 'fill', label: '填空' }]" :key="item.value" class="chip" :class="{ active: types.includes(item.value) }" @tap="toggleType(item.value)">{{ item.label }}</view>
+          <view v-for="item in [{ value: 'single', label: '单选' }, { value: 'multiple', label: '多选' }, { value: 'boolean', label: '判断' }, { value: 'fill', label: '填空' }, { value: 'essay', label: '简答' }]" :key="item.value" class="chip" :class="{ active: types.includes(item.value) }" @tap="toggleType(item.value)">{{ item.label }}</view>
         </view>
         <button class="btn btn-primary btn-block mt24" :disabled="starting || restoring" @tap="startExam">
           {{ restoring ? '正在恢复考试…' : (starting ? '正在生成试题…' : '开始考试') }}
@@ -258,7 +258,7 @@ function restart(): void {
           <text class="badge badge-neutral">{{ difficultyText(question.difficulty) }}</text>
         </view>
         <view class="q-title">{{ question.question_text }}</view>
-        <view v-if="question.question_type !== 'fill'" class="options">
+        <view v-if="question.question_type !== 'fill' && question.question_type !== 'essay'" class="options">
           <view
             v-for="(option, optionIndex) in question.options"
             :key="optionIndex"
@@ -275,7 +275,7 @@ function restart(): void {
           class="field answer-field"
           :value="answerOf(question)"
           maxlength="500"
-          placeholder="请输入答案"
+          :placeholder="question.question_type === 'essay' ? '请输入简答要点' : '请输入答案'"
           placeholder-class="field-ph"
           @input="answers[question.id] = $event.detail.value; persistExam()"
         />

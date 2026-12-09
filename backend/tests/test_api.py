@@ -251,8 +251,12 @@ def test_answer_accepts_displayed_correct_answer(client, auth):
     _, _, kp_ids = _prepare(client, auth)
     qid = _generate_single(client, auth, kp_ids[0])[0]
 
+    # 先提交一个合法的错误选项，从响应里取回标准答案展示文本
+    # （非法选项现在会被 422 拦截，不能再拿来当"探针"）
+    question = db.session.get(Question, qid)
+    wrong = "B" if question.answer_text != "B" else "C"
     shown = client.post(f"/api/v1/questions/{qid}/answer",
-                        json={"answer": "Z"}, headers=auth).get_json()["data"]["correct_answer"]
+                        json={"answer": wrong}, headers=auth).get_json()["data"]["correct_answer"]
     assert shown.startswith(("A", "B", "C", "D")) and "." in shown
 
     body = client.post(f"/api/v1/questions/{qid}/answer",

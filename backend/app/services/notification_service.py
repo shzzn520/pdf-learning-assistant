@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 
 from flask import current_app
 
+from ..clock import local_day_bounds, local_today
 from ..errors import BizError, ErrorCode
 from ..extensions import db
 from ..models import NotifySubscription, ReviewTask, utcnow
@@ -30,9 +31,9 @@ def _get_sub(user_id: int, tmpl_id: str) -> NotifySubscription | None:
 
 
 def pending_counts(user_id: int) -> tuple:
-    """返回 (待复习总数, 逾期数)。逾期按 UTC 当日零点切分。"""
+    """返回 (待复习总数, 逾期数)。逾期按本地日（UTC+8）零点切分。"""
     now = utcnow()
-    day_start = datetime(now.year, now.month, now.day)
+    day_start, _ = local_day_bounds(local_today())
 
     total = db.session.execute(
         db.select(db.func.count(ReviewTask.id)).where(

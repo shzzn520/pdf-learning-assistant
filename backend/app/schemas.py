@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .errors import BizError, ErrorCode
 
-QuestionType = Literal["single", "multiple", "boolean", "fill"]
+QuestionType = Literal["single", "multiple", "boolean", "fill", "essay"]
 Difficulty = Literal["easy", "medium", "hard"]
 
 # 字段名 → 中文字段名，用于拼装可读的校验提示

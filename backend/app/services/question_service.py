@@ -2,6 +2,7 @@
 
 from typing import List
 
+from ..clock import local_day_bounds, local_today
 from ..errors import BizError, ErrorCode
 from ..extensions import db
 from ..models import AnswerRecord, KnowledgePoint, Question, utcnow
@@ -80,6 +81,24 @@ def answer(question_id: int, user_id: int, user_answer: str) -> dict:
         raise BizError(ErrorCode.KNOWLEDGE_NOT_FOUND, "题目关联的知识点已删除", 404)
     get_owned_knowledge(kp.id, user_id)          # 归属校验
 
+    # 选择题先校验答案是否在选项范围内，越界直接 422，避免无效输入被记成错答
+    grading_service.validate_answer(question, user_answer)
+
+    # 复习间隔按「知识点×本地日」只推进一次：连点提交/网络重试产生的重复作答
+    # 仍保留答题历史，但不应把间隔重复拉长（此前会把 1 天间隔叠成 2 天、4 天）。
+    # 注意必须先查后落库：count 查询会触发 autoflush，把本次记录算进去就会永远跳过调度。
+    today_start, today_end = local_day_bounds(local_today())
+    answered_today = db.session.execute(
+        db.select(db.func.count(AnswerRecord.id))
+        .join(Question, Question.id == AnswerRecord.question_id)
+        .where(
+            AnswerRecord.user_id == user_id,
+            Question.knowledge_point_id == kp.id,
+            AnswerRecord.answered_at >= today_start,
+            AnswerRecord.answered_at < today_end,
+        )
+    ).scalar_one()
+
     is_correct = grading_service.judge(question, user_answer)
     db.session.add(AnswerRecord(
         user_id=user_id,
@@ -88,7 +107,9 @@ def answer(question_id: int, user_id: int, user_answer: str) -> dict:
         is_correct=is_correct,
         answered_at=utcnow(),
     ))
-    review_service.schedule_after_answer(user_id, kp.id, is_correct)
+
+    if not answered_today:
+        review_service.schedule_after_answer(user_id, kp.id, is_correct)
     mastery_service.record_answer(user_id, kp.id, is_correct)
     db.session.commit()
 

@@ -8,6 +8,7 @@ from datetime import timedelta
 
 import pytest
 
+from app.clock import local_day_bounds, local_today
 from app.errors import BizError, ErrorCode
 from app.extensions import db
 from app.models import NotifySubscription, ReviewTask, User, utcnow
@@ -196,11 +197,11 @@ def test_send_now_success_deducts_quota_and_stamps_time(configured, monkeypatch)
 
 # ----------------------------------------------------------- pending_counts
 
-def test_pending_counts_splits_overdue_at_utc_midnight(app):
-    """逾期按 UTC 当日 0 点切分：恰好 0 点算今日、昨天算逾期。"""
+def test_pending_counts_splits_overdue_at_local_midnight(app):
+    """逾期按本地日（UTC+8）0 点切分：恰好 0 点算今日、昨天算逾期。"""
     user = _make_user("复习用户")
     now = utcnow()
-    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    day_start, _ = local_day_bounds(local_today())
 
     _add_task(user.id, day_start - timedelta(seconds=1))       # 逾期
     _add_task(user.id, day_start)                              # 今日（边界）

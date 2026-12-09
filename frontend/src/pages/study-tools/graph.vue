@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
 import { studyApi } from '../../api'
+import { navigateWithSource } from '../../utils/nav'
 import type { LearningGraph, LearningGraphNode } from '../../types/api'
 
 const courseId = ref(0)
@@ -38,8 +39,9 @@ function nodeName(type: LearningGraphNode['type']): string {
 
 function openTutor(node: LearningGraphNode): void {
   if (!node.knowledge_point_id) return
-  uni.navigateTo({
-    url: `/pages/study-tools/tutor?courseId=${courseId.value}&knowledgeId=${node.knowledge_point_id}`
+  navigateWithSource('/pages/study-tools/tutor', {
+    courseId: String(courseId.value),
+    knowledgeId: String(node.knowledge_point_id)
   })
 }
 </script>

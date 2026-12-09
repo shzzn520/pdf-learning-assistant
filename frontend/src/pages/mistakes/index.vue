@@ -32,7 +32,8 @@ const typeTabs = [
   { value: 'single', label: '单选' },
   { value: 'multiple', label: '多选' },
   { value: 'boolean', label: '判断' },
-  { value: 'fill', label: '填空' }
+  { value: 'fill', label: '填空' },
+  { value: 'essay', label: '简答' }
 ]
 
 /** 当前筛选在选项中的序号，驱动指示器平移 */
@@ -141,7 +142,8 @@ function chooseVariant(idx: number): void {
 
 function canSubmitVariant(): boolean {
   if (!variantQuestion.value) return false
-  if (variantQuestion.value.question_type === 'fill') return !!variantFill.value.trim()
+  const qtype = variantQuestion.value.question_type
+  if (qtype === 'fill' || qtype === 'essay') return !!variantFill.value.trim()
   return variantPicked.value.length > 0
 }
 
@@ -149,7 +151,7 @@ async function submitVariant(): Promise<void> {
   const q = variantQuestion.value
   if (!q || !canSubmitVariant() || variantSubmitting.value) return
   let answer = ''
-  if (q.question_type === 'fill') {
+  if (q.question_type === 'fill' || q.question_type === 'essay') {
     answer = variantFill.value.trim()
   } else if (q.question_type === 'multiple') {
     answer = variantPicked.value.slice().sort((a, b) => a - b).map((i) => 'ABCDEFGH'[i]).join(',')
@@ -286,7 +288,7 @@ function remove(item: Mistake): void {
           </view>
           <view class="v-stem">{{ variantQuestion.question_text }}</view>
 
-          <view v-if="variantQuestion.question_type !== 'fill'" class="v-opts">
+          <view v-if="variantQuestion.question_type !== 'fill' && variantQuestion.question_type !== 'essay'" class="v-opts">
             <view
               v-for="(opt, idx) in variantQuestion.options || []"
               :key="idx"
@@ -305,7 +307,7 @@ function remove(item: Mistake): void {
             v-model="variantFill"
             class="field v-fill"
             :disabled="!!variantFeedback"
-            placeholder="请输入答案"
+            :placeholder="variantQuestion.question_type === 'essay' ? '请输入简答要点' : '请输入答案'"
             placeholder-class="field-ph"
           />
 

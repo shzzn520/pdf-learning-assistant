@@ -28,7 +28,8 @@ const typeOptions = [
   { value: 'single', label: '单选' },
   { value: 'multiple', label: '多选' },
   { value: 'boolean', label: '判断' },
-  { value: 'fill', label: '填空' }
+  { value: 'fill', label: '填空' },
+  { value: 'essay', label: '简答' }
 ]
 
 const questions = ref<Question[]>([])
@@ -45,7 +46,8 @@ const current = computed(() => questions.value[index.value] || null)
 const type = computed(() => current.value?.question_type || 'single')
 const options = computed(() => current.value?.options || [])
 const isMultiple = computed(() => type.value === 'multiple')
-const isFill = computed(() => type.value === 'fill')
+/** 填空与简答均为文本输入作答 */
+const isFill = computed(() => type.value === 'fill' || type.value === 'essay')
 const progress = computed(() =>
   questions.value.length ? Math.round(((index.value + (feedback.value ? 1 : 0)) / questions.value.length) * 100) : 0
 )
@@ -301,7 +303,7 @@ function goBack() {
           v-model="fillText"
           class="field fill-input"
           :disabled="!!feedback"
-          placeholder="请输入答案"
+          :placeholder="type === 'essay' ? '请输入简答要点' : '请输入答案'"
           placeholder-class="field-ph"
           confirm-type="done"
         />

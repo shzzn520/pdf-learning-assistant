@@ -195,7 +195,10 @@ function openChat(item: Friend): void {
           class="tab"
           :class="{ active: tab === (index === 0 ? 'friends' : 'rank') }"
           @tap="switchTab(index)"
-        >{{ name }}</view>
+        >
+          {{ name }}
+          <text v-if="index === 0 && friendRequests.length" class="tab-badge">{{ friendRequests.length }}</text>
+        </view>
       </view>
     </FadeIn>
 
@@ -238,8 +241,11 @@ function openChat(item: Friend): void {
       <FadeIn :trigger="pageTick" :delay="260">
         <view v-if="friendRequests.length" class="request-section">
           <view class="section-head">
-            <text class="section-title">待确认请求</text>
-            <text class="section-action">{{ friendRequests.length }} 条</text>
+            <text class="section-title">
+              待确认请求
+              <text class="request-badge">{{ friendRequests.length }}</text>
+            </text>
+            <text class="section-action">请及时处理</text>
           </view>
           <view class="card request-list">
             <view v-for="item in friendRequests" :key="item.user_id" class="request-row">
@@ -405,6 +411,20 @@ function openChat(item: Friend): void {
   color: $text-muted;
 }
 .tab.active { color: $primary; }
+/* 好友申请红点：tab 角标 */
+.tab-badge {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 30rpx; height: 30rpx; padding: 0 6rpx; margin-left: 6rpx;
+  border-radius: 999rpx; background: $danger; color: $text-inverse;
+  font-size: 18rpx; font-weight: 700; vertical-align: middle;
+}
+/* 待确认请求标题角标 */
+.request-badge {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 32rpx; height: 32rpx; padding: 0 8rpx; margin-left: 10rpx;
+  border-radius: 999rpx; background: $danger; color: $text-inverse;
+  font-size: 20rpx; font-weight: 700; vertical-align: middle;
+}
 
 .search-card { padding: 20rpx 24rpx; }
 .search-box {
