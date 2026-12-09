@@ -72,6 +72,10 @@ export interface ParseStatus {
   error_message: string | null
   knowledge_count: number
   page_count: number
+  task_status?: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled' | null
+  task_attempts?: number
+  task_max_attempts?: number
+  task_error?: string | null
 }
 
 /** POST /documents/upload：解析失败也是 200，需按 status 判断 */
@@ -188,11 +192,18 @@ export interface FavoriteResult {
 export interface AskSource {
   page_start: number
   page_end: number
+  knowledge_point_id?: number
+  title?: string
+  section_title?: string | null
+  source_label?: string
+  excerpt?: string
+  score?: number
 }
 
 export interface AskResult {
   answer: string
   sources: AskSource[]
+  retrieval_mode?: 'keyword' | 'hybrid'
 }
 
 export interface CourseProgress {
@@ -216,6 +227,27 @@ export interface StatsSummary {
   points: number
   today_points: number
   courses: CourseProgress[]
+  recommendations: LearningRecommendation[]
+}
+
+export interface LearningRecommendation {
+  knowledge_point_id: number
+  document_id: number
+  document_name: string
+  course_id: number
+  course_name: string
+  title: string
+  summary: string | null
+  page_start: number
+  page_end: number
+  file_format: string
+  mastery_score: number
+  attempts: number
+  correct_count: number
+  last_result: 'correct' | 'wrong' | null
+  last_rating: FlashcardRating | null
+  last_studied_at: string | null
+  reason: string
 }
 
 /** 学习日历：已学习（打卡）日期，供统计卡跳转的日历视图使用 */

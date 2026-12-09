@@ -1,8 +1,7 @@
 """文档服务：保存文件 → 逐页解析 → 抽取知识点 → 落库。
 
-默认后台线程异步解析（PARSE_ASYNC=1）：上传请求只建档并返回 parsing，
-前端轮询 parse-status 获取结果；配置关闭时退回同步解析（单测使用）。
-解析失败不抛异常，而是落 status=failed + error_message，让前端能看到原因。
+异步解析任务先持久化到数据库队列，再由 worker 领取；关闭异步时同步解析。
+解析失败保留文档记录与可读原因，支持用户手动重试。
 """
 
 import hashlib
@@ -24,8 +23,11 @@ from ..models import (
     Favorite,
     Flashcard,
     KnowledgePoint,
+    KnowledgeEmbedding,
+    KnowledgeMastery,
     MockExam,
     MockExamItem,
+    ParseJob,
     Question,
     ReviewTask,
     TutorMessage,
@@ -101,35 +103,17 @@ def _unit_of(file_format: str) -> str:
     return _UNIT_BY_FORMAT.get(file_format, "节")
 
 
-def _parse_in_background(app, document_id: int, raw_data: bytes) -> None:
-    """后台线程入口：自带应用上下文，按 id 重新取文档后执行解析。
-
-    线程内不复用请求上下文的 db session（Flask-SQLAlchemy 按上下文隔离），
-    因此只传 document_id 与字节数据，不传 ORM 对象。
-    """
-    with app.app_context():
-        try:
-            doc = db.session.get(Document, document_id)
-            if doc is not None and doc.deleted_at is None:
-                _parse(doc, raw_data)
-        except Exception:                          # pragma: no cover - 兜底防线程静默退出
-            current_app.logger.exception("后台解析异常 doc_id=%s", document_id)
-
-
 def _dispatch_parse(doc: Document, raw_data: bytes) -> dict:
     """按配置选择同步或异步解析，返回统一的上传响应体。"""
     if current_app.config.get("PARSE_ASYNC", True):
         # 先落 parsing 状态，前端上传响应即可明确「后台处理中」
         doc.status = Document.STATUS_PARSING
+        db.session.add(ParseJob(
+            document_id=doc.id,
+            status=ParseJob.STATUS_QUEUED,
+            next_attempt_at=utcnow(),
+        ))
         db.session.commit()
-        # 后台线程持有 app 副本；上传请求立即返回，避免 20MB 文件触发 60s 超时
-        app = current_app._get_current_object()
-        threading.Thread(
-            target=_parse_in_background,
-            args=(app, doc.id, raw_data),
-            name=f"parse-doc-{doc.id}",
-            daemon=True,
-        ).start()
         return {
             "document_id": doc.id,
             "status": Document.STATUS_PARSING,
@@ -188,11 +172,7 @@ def _clean_filename(raw: str) -> str:
 
 
 def create_from_text(course_id: int, user_id: int, content: str) -> dict:
-    """纯文本入口：页面粘贴的正文直接建档并抽取知识点。
-
-    与上传文件走同一套解析/抽取链路，但不落盘任何文件——
-    file_path 留空（Document.file_path 允许为空，删除时跳过文件清理）。
-    """
+    """纯文本入口：临时以 UUID 文本文件持久化，供可恢复的异步任务读取。"""
     course = get_owned_course(course_id, user_id)
 
     text = (content or "").strip()
@@ -205,18 +185,23 @@ def create_from_text(course_id: int, user_id: int, content: str) -> dict:
             422,
         )
 
+    raw_data = text.encode("utf-8")
+    stored_name = f"{uuid.uuid4().hex}.txt"
+    with open(os.path.join(_storage_dir(), stored_name), "wb") as target:
+        target.write(raw_data)
+
     doc = Document(
         course_id=course.id,
         filename=(text[:24] + "…") if len(text) > 24 else text,
-        file_path="",                     # 无磁盘文件
-        file_size=len(text.encode("utf-8")),
+        file_path=stored_name,
+        file_size=len(raw_data),
         file_format="text",
         status=Document.STATUS_UPLOADED,
     )
     db.session.add(doc)
     db.session.commit()
 
-    return _dispatch_parse(doc, text.encode("utf-8"))
+    return _dispatch_parse(doc, raw_data)
 
 
 def _parse(doc: Document, raw_data: bytes = None) -> dict:
@@ -288,12 +273,53 @@ def get_owned_document(document_id: int, user_id: int) -> Document:
 def parse_status(document_id: int, user_id: int) -> dict:
     """解析状态查询：供异步上传后前端轮询，字段与上传响应保持一致。"""
     doc = get_owned_document(document_id, user_id)
+    job = db.session.execute(
+        db.select(ParseJob).where(ParseJob.document_id == doc.id)
+    ).scalar_one_or_none()
     return {
         "document_id": doc.id,
         "status": doc.status,
         "error_message": doc.error_message,
         "knowledge_count": doc.knowledge_points.count() if doc.status == Document.STATUS_PARSED else 0,
         "page_count": doc.page_count,
+        "task_status": job.status if job else None,
+        "task_attempts": job.attempts if job else 0,
+        "task_max_attempts": job.max_attempts if job else 0,
+        "task_error": job.last_error if job else None,
+    }
+
+
+def retry_parse(document_id: int, user_id: int) -> dict:
+    """重新排队解析失败的文档，复用已保存的原文件。"""
+    doc = get_owned_document(document_id, user_id)
+    if doc.status != Document.STATUS_FAILED:
+        raise BizError(ErrorCode.VALIDATION, "只有解析失败的文档可以重试", 422)
+    if not doc.file_path or not os.path.isfile(
+        os.path.join(current_app.config["UPLOAD_FOLDER"], doc.file_path)
+    ):
+        raise BizError(ErrorCode.PDF_INVALID, "原文件已不存在，请重新上传", 400)
+
+    job = db.session.execute(
+        db.select(ParseJob).where(ParseJob.document_id == doc.id)
+    ).scalar_one_or_none()
+    if job is None:
+        job = ParseJob(document_id=doc.id)
+        db.session.add(job)
+    job.status = ParseJob.STATUS_QUEUED
+    job.attempts = 0
+    job.max_attempts = max(1, int(job.max_attempts or 3))
+    job.next_attempt_at = utcnow()
+    job.lease_until = None
+    job.last_error = None
+    job.completed_at = None
+    doc.status = Document.STATUS_PARSING
+    doc.error_message = None
+    db.session.commit()
+    return {
+        "document_id": doc.id,
+        "status": doc.status,
+        "task_status": job.status,
+        "task_attempts": job.attempts,
     }
 
 
@@ -367,11 +393,30 @@ def delete_document(document_id: int, user_id: int) -> dict:
 
 def purge_document_related(doc: Document) -> None:
     """清理知识点的题目、答题记录、复习任务与收藏。"""
+    job = db.session.execute(
+        db.select(ParseJob).where(ParseJob.document_id == doc.id)
+    ).scalar_one_or_none()
+    if job is not None:
+        job.status = ParseJob.STATUS_CANCELLED
+        job.lease_until = None
+        job.last_error = "文档已删除"
+        job.completed_at = utcnow()
+
     kp_ids = [kp.id for kp in doc.knowledge_points]
     db.session.execute(
         db.delete(DocumentNote).where(DocumentNote.document_id == doc.id)
     )
     if kp_ids:
+        db.session.execute(
+            db.delete(KnowledgeEmbedding).where(
+                KnowledgeEmbedding.knowledge_point_id.in_(kp_ids)
+            )
+        )
+        db.session.execute(
+            db.delete(KnowledgeMastery).where(
+                KnowledgeMastery.knowledge_point_id.in_(kp_ids)
+            )
+        )
         question_ids = list(db.session.execute(
             db.select(Question.id).where(Question.knowledge_point_id.in_(kp_ids))
         ).scalars().all())

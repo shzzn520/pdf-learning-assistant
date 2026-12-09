@@ -55,6 +55,26 @@ CREATE TABLE IF NOT EXISTS `documents` (
   CONSTRAINT `fk_documents_course` FOREIGN KEY (`course_id`) REFERENCES `courses` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='文档';
 
+-- 文档解析任务（数据库队列）
+CREATE TABLE IF NOT EXISTS `parse_jobs` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `document_id` BIGINT UNSIGNED NOT NULL,
+  `status` VARCHAR(20) NOT NULL DEFAULT 'queued' COMMENT 'queued/running/completed/failed/cancelled',
+  `attempts` INT NOT NULL DEFAULT 0,
+  `max_attempts` INT NOT NULL DEFAULT 3,
+  `next_attempt_at` DATETIME NOT NULL,
+  `lease_until` DATETIME DEFAULT NULL,
+  `last_error` VARCHAR(500) DEFAULT NULL,
+  `completed_at` DATETIME DEFAULT NULL,
+  `created_at` DATETIME NOT NULL,
+  `updated_at` DATETIME NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_parse_job_document` (`document_id`),
+  KEY `idx_parse_job_status_due` (`status`, `next_attempt_at`),
+  KEY `idx_parse_job_lease` (`lease_until`),
+  CONSTRAINT `fk_parse_job_document` FOREIGN KEY (`document_id`) REFERENCES `documents` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='文档解析任务';
+
 -- 知识点（必带页码范围）
 CREATE TABLE IF NOT EXISTS `knowledge_points` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -71,6 +91,40 @@ CREATE TABLE IF NOT EXISTS `knowledge_points` (
   KEY `idx_kp_document` (`document_id`),
   CONSTRAINT `fk_kp_document` FOREIGN KEY (`document_id`) REFERENCES `documents` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='知识点';
+
+-- 知识点语义向量（可选，未配置 Embeddings 时使用关键词检索）
+CREATE TABLE IF NOT EXISTS `knowledge_embeddings` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `knowledge_point_id` BIGINT UNSIGNED NOT NULL,
+  `model` VARCHAR(120) NOT NULL,
+  `vector` JSON NOT NULL,
+  `created_at` DATETIME NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_embedding_knowledge_point` (`knowledge_point_id`),
+  KEY `idx_embedding_knowledge_point` (`knowledge_point_id`),
+  CONSTRAINT `fk_embedding_knowledge_point` FOREIGN KEY (`knowledge_point_id`) REFERENCES `knowledge_points` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='知识点语义向量';
+
+-- 用户对知识点的掌握证据
+CREATE TABLE IF NOT EXISTS `knowledge_mastery` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `user_id` BIGINT UNSIGNED NOT NULL,
+  `knowledge_point_id` BIGINT UNSIGNED NOT NULL,
+  `attempts` INT NOT NULL DEFAULT 0,
+  `correct_count` INT NOT NULL DEFAULT 0,
+  `mastery_score` FLOAT NOT NULL DEFAULT 0.5,
+  `last_rating` VARCHAR(10) DEFAULT NULL,
+  `last_result` VARCHAR(10) DEFAULT NULL,
+  `last_studied_at` DATETIME DEFAULT NULL,
+  `created_at` DATETIME NOT NULL,
+  `updated_at` DATETIME NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_mastery_user_knowledge` (`user_id`, `knowledge_point_id`),
+  KEY `idx_mastery_knowledge_point` (`knowledge_point_id`),
+  KEY `idx_mastery_last_studied` (`last_studied_at`),
+  CONSTRAINT `fk_mastery_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_mastery_knowledge_point` FOREIGN KEY (`knowledge_point_id`) REFERENCES `knowledge_points` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户知识点掌握度';
 
 -- 题目（选项为 JSON）
 CREATE TABLE IF NOT EXISTS `questions` (

@@ -174,17 +174,22 @@ gunicorn -w 4 -b 0.0.0.0:8000 "app:create_app()"
 - **自备 Key**：`AI_MODE=openai` + `AI_BASE_URL` / `AI_API_KEY` / `AI_MODEL`（任意 OpenAI 兼容服务）
 - **离线兜底**：`AI_MODE=mock`
 
+文档解析使用数据库 `parse_jobs` 队列，内嵌 worker 适合单机演示。生产使用多进程 Web 服务时，建议设置 `PARSE_WORKER_ENABLED=0`，并在共享数据库和共享上传目录的 worker 主机启动 `python run_worker.py`；Web 与 worker 必须使用相同的 `DATABASE_URL`、`UPLOAD_FOLDER`。队列会记录尝试次数并对暂时性错误退避重试，解析失败仍可通过 `POST /api/v1/documents/{id}/retry-parse` 手动重试。
+
+文档问答默认使用轻量关键词检索。可选配置 `EMBEDDING_BASE_URL`、`EMBEDDING_API_KEY`、`EMBEDDING_MODEL` 启用 OpenAI-compatible Embeddings 混合检索；不配置时无需向量服务。生产环境应显式设置 `AI_FALLBACK_TO_MOCK=0`，避免真实模型故障时将 Mock 结果当成真实模型回答。
+
 微信登录：配置 `WECHAT_APPID` / `WECHAT_SECRET` 后 `POST /auth/wechat-login` 才可用；未配置时返回 503，不伪造登录。
 
 ---
 
 ## 六、已知边界（如实说明）
 
-- **支持 PDF / Word(.docx) / Markdown / 纯文本(.txt) / 图片**：PDF 有文字层走直接提取；扫描件（无文字层）自动 OCR，OCR 复用 WorkBuddy 视觉模型（免密钥，实测中文识别准确）。Word 需 `python-docx`（已列入 requirements）；老版 `.doc` 不支持，请另存为 `.docx`。图片（png/jpg/jpeg/webp/bmp/gif）经视觉模型识别文字并理解图表语义；纯文本可在课程详情页直接粘贴（`POST /documents/text`，不落盘）。
+- **支持 PDF / Word(.docx) / Markdown / 纯文本(.txt) / 图片**：PDF 有文字层走直接提取；扫描件（无文字层）自动 OCR，OCR 复用 WorkBuddy 视觉模型（免密钥，实测中文识别准确）。Word 需 `python-docx`（已列入 requirements）；老版 `.doc` 不支持，请另存为 `.docx`。图片（png/jpg/jpeg/webp/bmp/gif）经视觉模型识别文字并理解图表语义；纯文本可在课程详情页直接粘贴（`POST /documents/text`），服务端以 UUID 文件名临时保存以支持任务恢复，删除文档时清理。
 - **来源单位按格式区分**：PDF「第 N 页」、Word/Markdown「第 N 节」、纯文本「第 N 段」、图片「第 N 图」。
 - **图片会自动缩放**：超长边等比缩到 2000px 以内，降低 base64 体积与模型耗时（实测识别精度不受影响）。手机大图建议用「拍照或从相册选图片」入口。
 - **上传体积 ≤20MB**，超限 1010；加密 PDF 直接拒绝。
-- **解析同步执行**：大文件会让请求变慢，高并发需按 TechDesign 接 Celery。扫描件与图片 OCR 会额外消耗一次模型调用，耗时更长。
+- **异步解析依赖 worker**：开发默认启用进程内数据库队列 worker；生产应按上文运行独立 worker，并保证上传文件目录由 Web 与 worker 共享。扫描件与图片 OCR 会额外消耗模型调用，耗时更长。
+- **Embeddings 是可选能力**：未配置时文档问答使用关键词检索；向量服务失败会降级为关键词路径并在响应中标记 AI 模式。
 - **判分是规则比对**：填空只做去空白/忽略大小写/去标点的精确比对，语义等价的表述不判对。
 - **微信登录依赖服务端凭证**：未配置时只能用测试登录。
 - **小程序端选文件的方式**：文档用 `wx.chooseMessageFile` 从聊天记录选择（提示里写了「先发到文件传输助手」）；图片走 `wx.chooseImage` 拍照或相册，更自然。

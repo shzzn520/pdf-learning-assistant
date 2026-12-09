@@ -32,6 +32,9 @@ def create_app(config_object=Config) -> Flask:
         added = apply_migrations()
         if added:
             app.logger.info("schema 自愈：补齐 %d 个缺失列", added)
+    from .parse_queue import start_worker
+
+    start_worker(app)
     return app
 
 
