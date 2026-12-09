@@ -73,7 +73,7 @@ def test_course_graph_contains_only_verified_hierarchy(client, auth):
 
 
 def test_mock_exam_hides_answers_until_submission(client, auth):
-    course_id, _, _ = _course_with_knowledge(client, auth)
+    course_id, _, knowledge_point_id = _course_with_knowledge(client, auth)
 
     created = client.post(
         f"/api/v1/courses/{course_id}/mock-exams",
@@ -103,6 +103,14 @@ def test_mock_exam_hides_answers_until_submission(client, auth):
     assert result["score"] in range(0, 101)
     assert all("answer_text" in question for question in result["questions"])
     assert db.session.execute(db.select(AnswerRecord)).scalars().all()
+    summary = client.get(
+        "/api/v1/statistics/summary", headers=auth
+    ).get_json()["data"]
+    recommendation = next(
+        item for item in summary["recommendations"]
+        if item["knowledge_point_id"] == knowledge_point_id
+    )
+    assert recommendation["attempts"] == 3
 
 
 def test_socratic_tutor_persists_conversation(client, auth):

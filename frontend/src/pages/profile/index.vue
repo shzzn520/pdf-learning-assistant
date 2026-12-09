@@ -110,7 +110,8 @@ const stats = ref<StatsSummary>({
   checked_in_today: false,
   points: 0,
   today_points: 0,
-  courses: []
+  courses: [],
+  recommendations: []
 })
 const loading = ref(true)
 

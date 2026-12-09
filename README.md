@@ -47,9 +47,10 @@ cd backend && python tools/preflight.py
 该脚本会检查后端存活、演示数据完整、小程序产物是否已构建，并给出修复命令。演示数据可用 `python tools/seed_demo.py` 准备（幂等，`--reset` 彻底重来）。
 
 ## 功能（MVP）
-- 课程管理（含修改）、PDF/Word/Markdown/纯文本/图片上传（扫描件自动 OCR）与解析状态、知识点与来源、收藏、知识点提问（带来源）
+- 课程管理（含修改）、PDF/Word/Markdown/纯文本/图片上传（扫描件自动 OCR）、数据库持久化解析任务与失败重试
+- 知识点与原文定位、文档范围检索问答和引用、收藏；可选 Embeddings 混合检索，未配置时关键词检索
 - 单选/多选/判断/填空出题与判分、错题本（题型筛选/重练/移除）
-- 艾宾浩斯间隔复习（1/2/4/7/15/30 天）、每日打卡、学习统计
+- 艾宾浩斯间隔复习（1/2/4/7/15/30 天）、每日打卡、学习统计与可解释的掌握度巩固推荐
 - 学习工具箱：记忆卡片、知识结构图、限时模拟考、苏格拉底辅导、文档笔记/摘录、专注计时与个人积分
 
 ## 自选扩展（超出 MVP）
@@ -59,8 +60,9 @@ cd backend && python tools/preflight.py
 
 ## 验收
 ```bash
-# 后端：包含核心规则属性测试（Hypothesis）
+# 后端：177 项（服务层 + AC-01~AC-10 + 前端契约 + 社交/通知等链路）
 cd backend && python -m pytest -q
+python tools/evaluate_learning_quality.py  # 合成检索集，输出 Recall@3 / MRR
 
 # 文档流水线性能基准（PDF 解析 + 本地 Mock AI，不访问外部模型）
 cd backend && python tools/benchmark_document_pipeline.py --pages 250 --repeats 5
@@ -73,7 +75,7 @@ cd backend && E2E_IMAGE=1 python tools/e2e_smoke.py
 # 前端：类型检查 + 构建
 cd frontend && npm run type-check && npm run build:mp-weixin
 ```
-最近验证：后端 `188 passed`。性能基准需在同一环境、同一参数下比较；Mock 结果不代表外部 OCR/模型服务耗时。
+最近验证：后端 `177 passed`、离线检索评测 `Recall@3 1.0 / MRR 1.0`、前端 `type-check` 无错误、`build:mp-weixin` 构建通过。e2e `76/76` 为既有验收结果；页面共 17 页。
 
 ## 设计决策记录
 复习间隔采用艾宾浩斯 `1/2/4/7/15/30` 天（用户指定）；摘要字段、修改课程、四题型判分均已确认。

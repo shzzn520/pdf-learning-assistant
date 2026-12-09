@@ -128,8 +128,14 @@ export const documentApi = {
   createFromText: (courseId: number, content: string) =>
     post<UploadResult>('/documents/text', { course_id: courseId, content }),
   detail: (id: number) => get<DocumentDetail>(`/documents/${id}`),
+  ask: (id: number, question: string) =>
+    post<AskResult>(`/documents/${id}/ask`, { question }),
   /** 异步解析状态：上传返回 parsing 后按 1s 间隔轮询至终态 */
   parseStatus: (id: number) => get<ParseStatus>(`/documents/${id}/parse-status`),
+  retryParse: (id: number) =>
+    post<{ document_id: number; status: string; task_status: string; task_attempts: number }>(
+      `/documents/${id}/retry-parse`
+    ),
   /** 导出 Markdown 复习讲义 */
   exportMarkdown: (id: number) => get<DocumentExportResult>(`/documents/${id}/export`),
   notes: (id: number) => get<DocumentNote[]>(`/documents/${id}/notes`),

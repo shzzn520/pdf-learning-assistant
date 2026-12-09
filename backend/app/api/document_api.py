@@ -75,6 +75,14 @@ def get_parse_status(document_id: int):
     return ok(document_service.parse_status(document_id, user.id))
 
 
+@bp.post("/documents/<int:document_id>/retry-parse")
+@login_required
+def retry_parse(document_id: int):
+    """POST /documents/{document_id}/retry-parse：重新排队解析失败的文档。"""
+    user = current_user()
+    return ok(document_service.retry_parse(document_id, user.id))
+
+
 @bp.get("/documents/<int:document_id>/export")
 @login_required
 def export_markdown(document_id: int):
