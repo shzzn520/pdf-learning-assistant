@@ -3,6 +3,7 @@
 import { ref, computed } from 'vue'
 import { onLoad, onShow, onPullDownRefresh, onUnload } from '@dcloudio/uni-app'
 import { documentApi, knowledgeApi } from '../../api'
+import { BASE_URL } from '../../api/config'
 import { DOC_STATUS_TEXT, fileSize, pageRange, fromNow, unitOfFormat } from '../../utils/format'
 import FadeIn from '../../components/animate/FadeIn.vue'
 import FoldPanel from '../../components/animate/FoldPanel.vue'
@@ -40,6 +41,24 @@ const FORMAT_META: Record<string, { label: string; icon: string; color: string }
   text: { label: '文本', icon: 'file-paste', color: '#0891b2' }
 }
 const formatMeta = computed(() => FORMAT_META[doc.value?.file_format || 'pdf'] || FORMAT_META.pdf)
+
+/**
+ * 图片文档的原图地址：后端只下发相对路径（/api/v1/documents/{id}/raw?...），
+ * H5 同域可直接用；小程序端 <image> 需要完整域名，故按当前接口基地址补全。
+ */
+const imageSrc = computed(() => {
+  const url = doc.value?.preview_url
+  if (!url) return ''
+  if (/^https?:/i.test(url)) return url
+  const origin = BASE_URL.match(/^https?:\/\/[^/]+/i)
+  return origin ? origin[0] + url : url
+})
+
+/** 点击预览图：调用系统图片查看器，支持缩放与保存。 */
+function openImage(): void {
+  if (!imageSrc.value) return
+  uni.previewImage({ urls: [imageSrc.value], current: 0 })
+}
 
 function statusClass(status) {
   if (status === 'parsed') return 'badge-success'
@@ -214,7 +233,9 @@ function goMistakes() {
         <view class="card head">
           <view class="row between">
             <view class="row flex-1 head-title-row">
-              <wd-icon :name="formatMeta.icon" size="36rpx" :color="formatMeta.color" />
+              <!-- 图片文档用真实缩略图替代通用文件图标，视觉上等同于上传的图片 -->
+              <image v-if="imageSrc" class="head-thumb" :src="imageSrc" mode="aspectFill" />
+              <wd-icon v-else :name="formatMeta.icon" size="36rpx" :color="formatMeta.color" />
               <text class="head-name">{{ doc.filename }}</text>
             </view>
             <view class="badge" :class="statusClass(doc.status)">{{ DOC_STATUS_TEXT[doc.status] || doc.status }}</view>
@@ -227,6 +248,12 @@ function goMistakes() {
             <text>{{ fileSize(doc.file_size) }}</text>
             <text class="dot">·</text>
             <text>{{ fromNow(doc.created_at) }}</text>
+          </view>
+          <!-- 原图预览：铺满卡片宽度、超高部分渐隐裁切，点击调用系统看图器 -->
+          <view v-if="imageSrc" class="img-box" @tap="openImage">
+            <image class="img-full" :src="imageSrc" mode="widthFix" />
+            <view class="img-fade" />
+            <text class="img-hint">点击查看大图</text>
           </view>
           <view v-if="doc.status === 'parsed'" class="doc-tools">
             <view class="notes-link flex-1" @tap="goNotes">
@@ -356,6 +383,47 @@ function goMistakes() {
   font-weight: 700;
   color: #1e1b4b;
   word-break: break-all;
+}
+/* 图片文档：头部缩略图 + 整图预览，替代通用文件图标 */
+.head-thumb {
+  width: 80rpx;
+  height: 80rpx;
+  border-radius: 14rpx;
+  flex-shrink: 0;
+  background: #eef1f8;
+}
+.img-box {
+  position: relative;
+  margin-top: 20rpx;
+  border-radius: 20rpx;
+  overflow: hidden;
+  border: 1rpx solid #e6e9f4;
+  /* 超高长图限制高度，底部渐隐并提示可点开大图 */
+  max-height: 440rpx;
+  background: #f4f6fb;
+}
+.img-full {
+  display: block;
+  width: 100%;
+}
+.img-fade {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 96rpx;
+  background: linear-gradient(to bottom, rgba(244, 246, 251, 0), #f4f6fb 85%);
+  pointer-events: none;
+}
+.img-hint {
+  position: absolute;
+  right: 14rpx;
+  bottom: 14rpx;
+  padding: 6rpx 16rpx;
+  border-radius: 999rpx;
+  background: rgba(15, 23, 42, 0.55);
+  color: #ffffff;
+  font-size: 20rpx;
 }
 .head-meta {
   margin-top: 12rpx;

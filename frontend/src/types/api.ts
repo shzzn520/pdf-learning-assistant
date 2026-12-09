@@ -42,6 +42,8 @@ export interface DocumentItem {
   summary: string | null
   error_message: string | null
   created_at: string
+  /** 仅图片文档返回：带短时签名的原图地址，可直接作为 <image src> 使用 */
+  preview_url?: string
 }
 
 export interface CourseDetail extends Course {

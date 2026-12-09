@@ -1,6 +1,6 @@
 """文档接口：上传并解析、粘贴纯文本、详情、删除。"""
 
-from flask import Blueprint, request
+from flask import Blueprint, request, send_file
 
 from ..errors import BizError, ErrorCode
 from ..security import current_user, login_required
@@ -51,6 +51,20 @@ def detail(document_id: int):
     """GET /documents/{document_id}"""
     user = current_user()
     return ok(document_service.document_detail(document_id, user.id))
+
+
+@bp.get("/documents/<int:document_id>/raw")
+def raw(document_id: int):
+    """GET /documents/{id}/raw：原图预览（短时签名鉴权）。
+
+    不走 login_required：浏览器/小程序的 <image src> 无法附加 Authorization 头，
+    因此由详情接口下发带 exp+sig 的地址；过期后重新拉取详情即可。
+    """
+    document_service.verify_preview(
+        document_id, request.args.get("exp", ""), request.args.get("sig", "")
+    )
+    path, mimetype, download_name = document_service.raw_file(document_id)
+    return send_file(path, mimetype=mimetype, download_name=download_name, conditional=True)
 
 
 @bp.get("/documents/<int:document_id>/parse-status")
