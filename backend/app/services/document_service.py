@@ -4,7 +4,12 @@
 解析失败保留文档记录与可读原因，支持用户手动重试。
 """
 
+import hashlib
+import hmac
+import mimetypes
 import os
+import threading
+import time
 import uuid
 
 from flask import current_app
@@ -29,7 +34,7 @@ from ..models import (
     TutorSession,
     utcnow,
 )
-from . import ai_service, document_parser
+from . import ai_service, document_parser, image_moderation_service
 from .course_service import get_owned_course
 
 # 粘贴文本的长度上限（与上传体积限制解耦，防止超大文本拖垮同步解析）
@@ -41,6 +46,46 @@ def _storage_dir() -> str:
     folder = current_app.config["UPLOAD_FOLDER"]
     os.makedirs(folder, exist_ok=True)
     return folder
+
+
+# ── 图片原图预览：<image src> 无法携带 Authorization 头，改用短时签名 URL ──
+PREVIEW_TTL_SECONDS = 7 * 24 * 3600
+
+
+def _preview_sig(document_id: int, exp: int) -> str:
+    """预览签名 = HMAC(服务端密钥, 文档ID + 过期时间)，防止被枚举下载。"""
+    message = f"preview:{document_id}:{exp}".encode("utf-8")
+    key = str(current_app.config["SECRET_KEY"]).encode("utf-8")
+    return hmac.new(key, message, hashlib.sha256).hexdigest()[:32]
+
+
+def preview_url(document_id: int) -> str:
+    """生成详情接口下发的预览地址（相对路径，由前端按当前环境补全域名）。"""
+    exp = int(time.time()) + PREVIEW_TTL_SECONDS
+    return f"/api/v1/documents/{document_id}/raw?exp={exp}&sig={_preview_sig(document_id, exp)}"
+
+
+def verify_preview(document_id: int, exp: str, sig: str) -> None:
+    """校验预览签名：缺失、过期、签名不符一律 403。"""
+    if not exp or not str(exp).isdigit() or not sig:
+        raise BizError(ErrorCode.FORBIDDEN, "预览链接无效", 403)
+    if int(exp) < int(time.time()):
+        raise BizError(ErrorCode.FORBIDDEN, "预览链接已过期，请刷新页面", 403)
+    if not hmac.compare_digest(_preview_sig(document_id, int(exp)), sig):
+        raise BizError(ErrorCode.FORBIDDEN, "预览链接无效", 403)
+
+
+def raw_file(document_id: int) -> tuple:
+    """返回原图路径、mimetype 与下载名（签名通过后才会调用）。"""
+    doc = db.session.get(Document, document_id)
+    if doc is None or doc.deleted_at is not None or not doc.file_path:
+        raise BizError(ErrorCode.DOCUMENT_NOT_FOUND, "文档不存在或已删除", 404)
+    full_path = os.path.join(_storage_dir(), doc.file_path)
+    if not os.path.isfile(full_path):
+        raise BizError(ErrorCode.DOCUMENT_NOT_FOUND, "原文件已不存在", 404)
+    mimetype = mimetypes.guess_type(doc.filename)[0] or "application/octet-stream"
+    return full_path, mimetype, doc.filename
+
 
 
 # 来源格式 → 知识点来源单位（前端据此显示「第 N 页/节/图/段」）
@@ -90,6 +135,14 @@ def create_and_parse(course_id: int, user_id: int, file_storage) -> dict:
         data[:8],
         current_app.config["MAX_CONTENT_LENGTH"],
     )
+
+    # 图片上传前置内容审核：低俗色情/无关学习类图片不落盘、不建档。
+    if file_format == "image" and not image_moderation_service.check_image(data, original_name):
+        raise BizError(
+            ErrorCode.IMAGE_REJECTED,
+            image_moderation_service.BLOCK_MESSAGE,
+            400,
+        )
 
     stored_name = f"{uuid.uuid4().hex}.{file_format}"   # 禁止用原始文件名落盘
     full_path = os.path.join(_storage_dir(), stored_name)
@@ -278,6 +331,9 @@ def document_detail(document_id: int, user_id: int) -> dict:
     ).scalars().all())
 
     data = doc.to_dict()
+    # 图片文档附带原图预览地址，前端可直接作为 <image src> 使用（无需带 token）
+    if doc.file_format == "image" and doc.file_path:
+        data["preview_url"] = preview_url(doc.id)
     data["knowledge_points"] = [
         kp.to_dict(favorited=kp.id in favorites) for kp in doc.knowledge_points
     ]
