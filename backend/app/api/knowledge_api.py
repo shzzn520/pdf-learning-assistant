@@ -4,7 +4,7 @@ from flask import Blueprint, request
 
 from ..schemas import AskIn
 from ..security import current_user, login_required
-from ..services import knowledge_service
+from ..services import knowledge_service, retrieval_service
 from .utils import json_body, ok
 
 bp = Blueprint("knowledge", __name__)
@@ -50,3 +50,12 @@ def ask(knowledge_id: int):
     user = current_user()
     data = json_body(AskIn)
     return ok(knowledge_service.ask(knowledge_id, user.id, data.question))
+
+
+@bp.post("/documents/<int:document_id>/ask")
+@login_required
+def ask_document(document_id: int):
+    """POST /documents/{document_id}/ask：检索文档知识点并回答，附可验证来源。"""
+    user = current_user()
+    data = json_body(AskIn)
+    return ok(retrieval_service.ask_document(document_id, user.id, data.question))

@@ -1,6 +1,6 @@
 <!-- 文档详情（spec 3 文档详情页）：摘要、知识点列表、页码范围与收藏；支持生成题目、提问、看错题。 -->
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, nextTick } from 'vue'
 import { onLoad, onShow, onPullDownRefresh, onUnload } from '@dcloudio/uni-app'
 import { documentApi, knowledgeApi } from '../../api'
 import { DOC_STATUS_TEXT, fileSize, pageRange, fromNow, unitOfFormat } from '../../utils/format'
@@ -11,6 +11,7 @@ import Typewriter from '../../components/animate/Typewriter.vue'
 import type { AskResult, DocumentDetail, KnowledgePoint } from '../../types/api'
 
 const documentId = ref<number>(0)
+const pendingKnowledgeId = ref<number>(0)
 const doc = ref<DocumentDetail | null>(null)
 const loading = ref(true)
 const busyId = ref(0)
@@ -24,6 +25,7 @@ const askText = ref('')
 const askLoading = ref(false)
 const askResult = ref<AskResult | null>(null)
 const exporting = ref(false)
+const retrying = ref(false)
 
 const knowledgePoints = computed(() => doc.value?.knowledge_points || [])
 const failed = computed(() => doc.value?.status === 'failed')
@@ -85,11 +87,15 @@ async function waitForParse(): Promise<void> {
 
 onLoad((options: Record<string, string>) => {
   documentId.value = Number(options.id)
+  pendingKnowledgeId.value = Number(options.knowledgeId) || 0
   if (!documentId.value) {
     uni.showToast({ title: '缺少文档参数', icon: 'none' })
     return
   }
   load().then(() => {
+    if (pendingKnowledgeId.value && doc.value?.status === 'parsed') {
+      scrollToKnowledgePoint(pendingKnowledgeId.value)
+    }
     // 上传后立即进入详情页时，文档可能仍在后台解析
     if (doc.value && (doc.value.status === 'parsing' || doc.value.status === 'uploaded')) {
       void waitForParse()
@@ -173,11 +179,52 @@ async function submitAsk(): Promise<void> {
   }
   askLoading.value = true
   try {
-    askResult.value = await knowledgeApi.ask(askTarget.value.id, question)
+    askResult.value = askTarget.value
+      ? await knowledgeApi.ask(askTarget.value.id, question)
+      : await documentApi.ask(documentId.value, question)
   } catch (e) {
     /* 已提示 */
   } finally {
     askLoading.value = false
+  }
+}
+
+function openDocumentAsk(): void {
+  askTarget.value = null
+  askText.value = ''
+  askResult.value = null
+  asking.value = true
+}
+
+function jumpToSource(source: AskResult['sources'][number]): void {
+  if (!source.knowledge_point_id) return
+  scrollToKnowledgePoint(source.knowledge_point_id)
+  asking.value = false
+}
+
+function scrollToKnowledgePoint(id: number): void {
+  void nextTick(() => {
+    setTimeout(() => {
+      uni.pageScrollTo({ selector: `#kp-${id}`, duration: 300 })
+    }, 100)
+  })
+}
+
+async function retryParsing(): Promise<void> {
+  if (retrying.value) return
+  retrying.value = true
+  try {
+    await documentApi.retryParse(documentId.value)
+    if (doc.value) {
+      doc.value.status = 'parsing'
+      doc.value.error_message = null
+    }
+    uni.showToast({ title: '已重新加入解析队列', icon: 'none' })
+    void waitForParse()
+  } catch (e) {
+    /* 请求层已提示 */
+  } finally {
+    retrying.value = false
   }
 }
 
@@ -245,6 +292,9 @@ function goMistakes() {
             <view class="fail-title">解析失败</view>
             <view class="fail-msg">{{ doc.error_message || '未能从文档中提取文字，可能是扫描件识别失败或文件已加密' }}</view>
             <view class="fail-tip">建议：确认文件清晰可读；加密文件需先解除加密后上传</view>
+            <button class="btn btn-ghost retry-btn" :disabled="retrying" @tap="retryParsing">
+              {{ retrying ? '重新排队中…' : '重试解析' }}
+            </button>
           </view>
         </view>
       </FadeIn>
@@ -253,6 +303,15 @@ function goMistakes() {
         <FoldPanel title="文档摘要" :max-height="900" open>
           <view class="summary-text">{{ doc.summary }}</view>
         </FoldPanel>
+      </view>
+
+      <view v-if="doc.status === 'parsed'" class="card document-ask" @tap="openDocumentAsk">
+        <wd-icon name="chat" size="32rpx" color="#4f46e5" />
+        <view class="document-ask-copy">
+          <text class="document-ask-title">向整份资料提问</text>
+          <text class="document-ask-sub">检索相关知识点，并查看原文出处</text>
+        </view>
+        <text class="notes-arrow">›</text>
       </view>
 
       <view class="section-head">
@@ -273,7 +332,7 @@ function goMistakes() {
           direction="left"
           :delay="Math.min(idx, 6) * 70"
         >
-        <view class="card kp-card">
+        <view :id="`kp-${item.id}`" class="card kp-card">
           <view class="row between kp-head">
             <view class="flex-1">
               <view class="kp-title">{{ item.title }}</view>
@@ -313,12 +372,12 @@ function goMistakes() {
     <!-- 提问弹层 -->
     <view v-if="asking" class="mask" @tap="asking = false">
       <view class="sheet" @tap.stop>
-        <view class="sheet-title">{{ (askTarget && askTarget.title) || '知识点提问' }}</view>
+        <view class="sheet-title">{{ (askTarget && askTarget.title) || '整份资料提问' }}</view>
         <textarea
           v-model="askText"
           class="field textarea"
           maxlength="200"
-          placeholder="就这个知识点提问，例如：为什么需要它？"
+          :placeholder="askTarget ? '就这个知识点提问，例如：为什么需要它？' : '例如：这份资料中有哪些主要结论？'"
           placeholder-class="field-ph"
         />
         <button class="btn btn-primary btn-block mt16" :disabled="askLoading" @tap="submitAsk">
@@ -328,11 +387,23 @@ function goMistakes() {
         <scroll-view v-if="askResult" scroll-y class="answer-box">
           <view class="answer-title">回答</view>
           <view class="answer-text">{{ askResult.answer }}</view>
+          <view v-if="askResult.retrieval_mode" class="retrieval-mode">
+            {{ askResult.retrieval_mode === 'hybrid' ? '关键词 + 语义检索' : '关键词检索' }}
+          </view>
           <view v-if="askResult.sources && askResult.sources.length" class="answer-sources">
-            <text class="source-label">参考{{ unitLabel === '节' ? '章节' : '页码' }}：</text>
-            <text v-for="(s, i) in askResult.sources" :key="i" class="source-item">
-              {{ pageRange(s.page_start, s.page_end, unitLabel) }}
-            </text>
+            <text class="source-label">参考原文（点选定位知识点）：</text>
+            <view
+              v-for="(s, i) in askResult.sources"
+              :key="`${s.knowledge_point_id || 0}-${i}`"
+              class="source-card"
+              @tap="jumpToSource(s)"
+            >
+              <text class="source-item">
+                {{ s.source_label || pageRange(s.page_start, s.page_end, unitLabel) }}
+                <text v-if="s.title"> · {{ s.title }}</text>
+              </text>
+              <text v-if="s.excerpt" class="source-excerpt">{{ s.excerpt }}</text>
+            </view>
           </view>
         </scroll-view>
 
@@ -420,6 +491,10 @@ function goMistakes() {
   color: #9a3412;
   line-height: 1.5;
 }
+.retry-btn {
+  margin: 18rpx 0 0;
+  width: 100%;
+}
 
 .summary-card {
   background: #eef2ff;
@@ -436,6 +511,28 @@ function goMistakes() {
   font-size: 26rpx;
   color: #1e1b4b;
   line-height: 1.7;
+}
+.document-ask {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+  background: #f5f3ff;
+  border: 1rpx solid #e9e5ff;
+}
+.document-ask-copy {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6rpx;
+}
+.document-ask-title {
+  color: #312e81;
+  font-size: 26rpx;
+  font-weight: 700;
+}
+.document-ask-sub {
+  color: #64748b;
+  font-size: 21rpx;
 }
 
 .kp-card {
@@ -591,6 +688,25 @@ function goMistakes() {
   flex-wrap: wrap;
   align-items: center;
   gap: 8rpx;
+}
+.retrieval-mode {
+  margin-top: 16rpx;
+  color: #64748b;
+  font-size: 21rpx;
+}
+.source-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8rpx;
+  margin-top: 12rpx;
+  padding: 14rpx;
+  border-radius: 12rpx;
+  background: #f8fafc;
+}
+.source-excerpt {
+  color: #475569;
+  font-size: 21rpx;
+  line-height: 1.5;
 }
 .source-label {
   font-size: 21rpx;
