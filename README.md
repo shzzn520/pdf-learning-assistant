@@ -64,6 +64,9 @@ cd backend && python tools/preflight.py
 cd backend && python -m pytest -q
 python tools/evaluate_learning_quality.py  # 合成检索集，输出 Recall@3 / MRR
 
+# 文档流水线性能基准（PDF 解析 + 本地 Mock AI，不访问外部模型）
+cd backend && python tools/benchmark_document_pipeline.py --pages 250 --repeats 5
+
 # 真实 HTTP 全链路：62 项基础检查（需先启动 run_demo.py）
 cd backend && python tools/e2e_smoke.py
 # 额外覆盖图片识别/纯文本粘贴：共 80 项
