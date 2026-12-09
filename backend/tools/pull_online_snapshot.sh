@@ -3,6 +3,7 @@
 #
 # 用法（在 Git Bash 里执行）：
 #   bash backend/tools/pull_online_snapshot.sh
+# 不想用 Git Bash 的话，Windows 下可改用同目录的 pull_online_snapshot.ps1（PowerShell）。
 #
 # 说明：
 #   - 线上是 SQLite 单文件，不能在 Navicat 里用 SSH 隧道直连，
