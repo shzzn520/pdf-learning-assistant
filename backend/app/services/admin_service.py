@@ -9,10 +9,11 @@
 """
 
 import os
-from datetime import date, timedelta
+from datetime import timedelta
 
 from flask import current_app
 
+from ..clock import local_day_bounds, local_today
 from ..extensions import db
 from ..models import (
     AnswerRecord,
@@ -45,17 +46,22 @@ def _iso(value):
 
 def overview() -> dict:
     """全站概览：实体总数 + 今日活跃。"""
-    today = date.today()
-    today_start = today
+    # 今日新增用户 / 答题 / 打卡：按本地日（UTC+8）换算成 UTC 区间再比较，
+    # 避免"存 UTC、按服务器本地日过滤"在凌晨 0–8 点错位一天。
+    today = local_today()
+    day_start, day_end = local_day_bounds(today)
     from sqlalchemy import func
     count = lambda model: int(db.session.query(func.count(model.id)).scalar() or 0)
 
-    # 今日新增用户 / 答题 / 打卡
     new_users_today = int(
-        db.session.query(func.count(User.id)).filter(func.date(User.created_at) == today_start).scalar() or 0
+        db.session.query(func.count(User.id)).filter(
+            User.created_at >= day_start, User.created_at < day_end
+        ).scalar() or 0
     )
     answers_today = int(
-        db.session.query(func.count(AnswerRecord.id)).filter(func.date(AnswerRecord.answered_at) == today_start).scalar() or 0
+        db.session.query(func.count(AnswerRecord.id)).filter(
+            AnswerRecord.answered_at >= day_start, AnswerRecord.answered_at < day_end
+        ).scalar() or 0
     )
     checkins_today = int(
         db.session.query(func.count(Checkin.id)).filter(Checkin.checkin_date == today).scalar() or 0
@@ -95,7 +101,8 @@ def users(keyword: str = "", page: int = 1, size: int = 20, today: bool = False)
         like = f"%{keyword}%"
         query = query.filter(or_(User.nickname.like(like), func.cast(User.id, db.String).like(like)))
     if today:
-        query = query.filter(func.date(User.created_at) == date.today())
+        start, end = local_day_bounds(local_today())
+        query = query.filter(User.created_at >= start, User.created_at < end)
     total = query.count()
     rows = query.order_by(User.points.desc(), User.id.asc()).offset((page - 1) * size).limit(size).all()
 
@@ -286,7 +293,8 @@ def answers(keyword: str = "", page: int = 1, size: int = 20, today: bool = Fals
             )
         )
     if today:
-        query = query.filter(func.date(AnswerRecord.answered_at) == date.today())
+        start, end = local_day_bounds(local_today())
+        query = query.filter(AnswerRecord.answered_at >= start, AnswerRecord.answered_at < end)
     total = query.count()
     rows = query.order_by(AnswerRecord.id.desc()).offset((page - 1) * size).limit(size).all()
     items = []
@@ -311,7 +319,7 @@ def checkins(keyword: str = "", page: int = 1, size: int = 20, today: bool = Fal
     if keyword:
         query = query.filter(User.nickname.like(f"%{keyword}%"))
     if today:
-        query = query.filter(Checkin.checkin_date == date.today())
+        query = query.filter(Checkin.checkin_date == local_today())
     total = query.count()
     rows = query.order_by(Checkin.id.desc()).offset((page - 1) * size).limit(size).all()
     items = []

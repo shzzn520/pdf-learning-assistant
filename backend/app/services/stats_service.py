@@ -1,8 +1,9 @@
 """学习统计与打卡服务。"""
 
-from datetime import date, datetime, time, timedelta
+from datetime import date, timedelta
 from typing import List, Optional
 
+from ..clock import LOCAL_OFFSET, local_day_bounds, local_today
 from ..extensions import db
 from ..models import (
     AnswerRecord, Checkin, Course, Document, Favorite, FocusSession,
@@ -25,7 +26,7 @@ def _streak(dates: List[date]) -> int:
     """连续打卡天数：从今天（或昨天）向前连续计数。"""
     if not dates:
         return 0
-    today = utcnow().date()
+    today = local_today()
     cursor = today if dates[0] == today else (today - timedelta(days=1))
     if dates[0] not in (today, today - timedelta(days=1)):
         return 0
@@ -42,8 +43,8 @@ def _streak(dates: List[date]) -> int:
 
 def summary(user_id: int) -> dict:
     """首页与个人中心共用的统计汇总。"""
-    today = utcnow().date()
-    day_start = utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+    today = local_today()
+    day_start, _ = local_day_bounds(today)
 
     review = today_tasks(user_id)
     checked_dates = _checked_dates(user_id)
@@ -131,11 +132,11 @@ def checkin_dates(user_id: int) -> dict:
 def answer_details(user_id: int, day: Optional[str] = None) -> dict:
     """指定日期的答题明细（默认今天），供「今日答题」统计卡跳转的详情页使用。"""
     try:
-        target = date.fromisoformat(day) if day else utcnow().date()
+        target = date.fromisoformat(day) if day else local_today()
     except (TypeError, ValueError):
-        target = utcnow().date()
-    start_at = datetime.combine(target, time.min)
-    end_at = start_at + timedelta(days=1)
+        target = local_today()
+    # 本地日 → UTC 区间，与库中 naive UTC 时间对齐
+    start_at, end_at = local_day_bounds(target)
 
     # 一次 join 取出展示所需字段，避免逐条查询题目/知识点/课程（N+1）。
     rows = db.session.execute(
@@ -235,29 +236,29 @@ def report(user_id: int, days: int = 7) -> dict:
     只做聚合与本地统计，不涉及云端个性化推荐（PRD 红线）。
     """
     days = max(1, min(int(days or 7), 90))
-    today = utcnow().date()
+    today = local_today()
     start_date = today - timedelta(days=days - 1)
-    start_at = utcnow().replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=days - 1)
+    start_at, _ = local_day_bounds(start_date)
 
-    # 按天聚合答题量/正确量（一次 group by，避免逐日查询）
-    daily_rows = db.session.execute(
-        db.select(
-            db.func.date(AnswerRecord.answered_at).label("day"),
-            db.func.count(AnswerRecord.id).label("answered"),
-            db.func.sum(db.cast(AnswerRecord.is_correct, db.Integer)).label("correct"),
-        )
+    # 按本地日聚合答题量/正确量。
+    # 不用 SQL 的 date(answered_at) 分组：库中存 UTC，业务日按 UTC+8 划分，
+    # SQL 的 date() 只能取 UTC 日期，跨 0 点会归错天；此处改在 Python 侧按本地日聚合。
+    daily_map: dict = {}
+    rows = db.session.execute(
+        db.select(AnswerRecord.answered_at, AnswerRecord.is_correct)
         .where(AnswerRecord.user_id == user_id, AnswerRecord.answered_at >= start_at)
-        .group_by(db.func.date(AnswerRecord.answered_at))
-        .order_by(db.func.date(AnswerRecord.answered_at))
     ).all()
-    daily_map = {row.day: row for row in daily_rows}
+    for answered_at, is_correct in rows:
+        if answered_at is None:
+            continue
+        key = (answered_at + LOCAL_OFFSET).date().isoformat()
+        answered, correct = daily_map.setdefault(key, [0, 0])
+        daily_map[key] = [answered + 1, correct + (1 if is_correct else 0)]
 
     trend = []
     for offset in range(days):
         day = (start_date + timedelta(days=offset)).isoformat()
-        row = daily_map.get(day)
-        answered = int(row.answered) if row else 0
-        correct = int(row.correct or 0) if row else 0
+        answered, correct = daily_map.get(day, (0, 0))
         trend.append({
             "date": day,
             "answered": answered,
@@ -341,7 +342,7 @@ def report(user_id: int, days: int = 7) -> dict:
 
 def checkin(user_id: int) -> dict:
     """每日打卡：同一天重复调用幂等，且只在首次打卡时加分。"""
-    today = utcnow().date()
+    today = local_today()
     exists = db.session.execute(
         db.select(Checkin).where(Checkin.user_id == user_id, Checkin.checkin_date == today)
     ).scalar_one_or_none()

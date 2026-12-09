@@ -125,6 +125,30 @@ def _semantic_equal(correct: str, user_answer: str, question, kind: str = "填�
     return isinstance(data, dict) and data.get("equivalent") is True
 
 
+def validate_answer(question, user_answer: str) -> None:
+    """选择题答案必须落在选项范围内；否则抛 422，不落库、不记为错答。
+
+    背景：此前单选传 "Z" 也会被判定为「答错」并写入答题记录，
+    既污染正确率，也让错题本出现无法解释的条目。
+    填空/简答/判断是自由文本或固定词表，不在此校验。
+    """
+    from ..errors import BizError, ErrorCode     # 延迟导入，避免与错误类循环依赖
+
+    qtype = question.question_type
+    options = question.options or []
+    if qtype not in ("single", "multiple") or not options:
+        return
+
+    letters = _letters_of(user_answer, options)
+    limit = min(len(options), 8)
+    if not letters:
+        raise BizError(ErrorCode.VALIDATION, "答案不在选项范围内", 422)
+    if qtype == "single" and len(letters) != 1:
+        raise BizError(ErrorCode.VALIDATION, "单选题只能提交一个选项", 422)
+    if any("ABCDEFGH".index(letter) >= limit for letter in letters):
+        raise BizError(ErrorCode.VALIDATION, "答案不在选项范围内", 422)
+
+
 def judge(question, user_answer: str) -> bool:
     """返回本次作答是否正确。"""
     qtype = question.question_type
