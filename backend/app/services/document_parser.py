@@ -24,7 +24,7 @@ except ImportError:        # 兼容旧版
 
 from ..errors import BizError, ErrorCode
 
-# 有效文字少于该阈值视为扫描件/空文档（沿用 pdf_service 的历史阈值）
+# 有效文字少于该阈值视为扫描件/空文档（沿用原 PDF 服务的历史阈值）
 MIN_TEXT_CHARS = 20
 
 # 对外展示的支持格式（比扩展名清单更易读）

@@ -59,8 +59,11 @@ cd backend && python tools/preflight.py
 
 ## 验收
 ```bash
-# 后端：145 项（服务层 + AC-01~AC-10 + 前端契约 + 社交/通知等链路）
+# 后端：包含核心规则属性测试（Hypothesis）
 cd backend && python -m pytest -q
+
+# 文档流水线性能基准（PDF 解析 + 本地 Mock AI，不访问外部模型）
+cd backend && python tools/benchmark_document_pipeline.py --pages 250 --repeats 5
 
 # 真实 HTTP 全链路：62 项基础检查（需先启动 run_demo.py）
 cd backend && python tools/e2e_smoke.py
@@ -70,7 +73,7 @@ cd backend && E2E_IMAGE=1 python tools/e2e_smoke.py
 # 前端：类型检查 + 构建
 cd frontend && npm run type-check && npm run build:mp-weixin
 ```
-最近验证：后端 `145 passed`、e2e `76/76`、前端 `type-check` 无错误、`build:mp-weixin` 构建通过。接口共 58 个路由，页面共 17 页。
+最近验证：后端 `188 passed`。性能基准需在同一环境、同一参数下比较；Mock 结果不代表外部 OCR/模型服务耗时。
 
 ## 设计决策记录
 复习间隔采用艾宾浩斯 `1/2/4/7/15/30` 天（用户指定）；摘要字段、修改课程、四题型判分均已确认。
