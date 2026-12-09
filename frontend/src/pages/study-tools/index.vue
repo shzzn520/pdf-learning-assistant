@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import { onLoad, onShow } from '@dcloudio/uni-app'
 import { courseApi } from '../../api'
+import { navigateWithSource } from '../../utils/nav'
 import type { Course } from '../../types/api'
 
 const courses = ref<Course[]>([])
@@ -35,6 +36,15 @@ function openCourseTool(path: string): void {
     return
   }
   uni.navigateTo({ url: `${path}?courseId=${selectedCourseId.value}` })
+}
+
+/** 辅导页需要来源信息：返回时回到工具箱，而不是统一跳回首页。 */
+function openTutor(): void {
+  if (!selectedCourseId.value) {
+    uni.showToast({ title: '请先创建并选择一门课程', icon: 'none' })
+    return
+  }
+  navigateWithSource('/pages/study-tools/tutor', { courseId: String(selectedCourseId.value) })
 }
 
 function openNotes(): void {
@@ -123,7 +133,7 @@ function goReport(): void {
         </view>
         <text class="chevron">›</text>
       </view>
-      <view class="tool-row" @tap="openCourseTool('/pages/study-tools/tutor')">
+      <view class="tool-row" @tap="openTutor">
         <view class="tool-mark violet"><wd-icon name="chat" size="38rpx" color="#7c3aed" /></view>
         <view class="tool-main">
           <view class="tool-title">苏格拉底辅导</view>

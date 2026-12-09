@@ -102,7 +102,8 @@ export const QUESTION_TYPE_TEXT: Record<string, string> = {
   single: '单选题',
   multiple: '多选题',
   boolean: '判断题',
-  fill: '填空题'
+  fill: '填空题',
+  essay: '简答题'
 }
 
 export const DIFFICULTY_TEXT: Record<string, string> = {

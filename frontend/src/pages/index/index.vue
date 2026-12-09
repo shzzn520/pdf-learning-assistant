@@ -5,6 +5,7 @@ import { onShow, onPullDownRefresh } from '@dcloudio/uni-app'
 import { courseApi, statsApi } from '../../api'
 import { useUserStore } from '../../stores/user'
 import { fromNow } from '../../utils/format'
+import { navigateWithSource } from '../../utils/nav'
 import type { Course, StatsSummary } from '../../types/api'
 import CountUp from '../../components/animate/CountUp.vue'
 import FadeIn from '../../components/animate/FadeIn.vue'
@@ -164,6 +165,16 @@ function goSocial() {
 function goSaved(tab: 'favorites' | 'search' = 'search') {
   uni.navigateTo({ url: `/pages/knowledge/saved?tab=${tab}` })
 }
+/** 统计卡统一携带来源，详情页返回时回到本页而不是固定首页。 */
+function goCalendar() {
+  navigateWithSource('/pages/stats/calendar')
+}
+function goTodayAnswers() {
+  navigateWithSource('/pages/stats/answers')
+}
+function goAccuracy() {
+  navigateWithSource('/pages/stats/accuracy')
+}
 // 「已上传文档」应进入课程详情查看文档，而不是跳到知识点收藏页
 function goDocuments() {
   const course = courses.value.find((item) => (item.document_count || 0) > 0)
@@ -252,14 +263,14 @@ function goDocuments() {
     <!-- 数据概览 -->
     <FadeIn :trigger="pageTick" :delay="260">
       <view class="grid-2">
-        <view class="stat-card is-accent">
+        <view class="stat-card is-accent" @tap="goTodayAnswers">
           <view class="stat-head">
             <text class="stat-label">今日答题</text>
             <view class="stat-icon is-accent"><wd-icon name="list" size="26rpx" color="#7c3aed" /></view>
           </view>
           <text class="stat-num">{{ stats.answered_today }}</text>
         </view>
-        <view class="stat-card is-success">
+        <view class="stat-card is-success" @tap="goAccuracy">
           <view class="stat-head">
             <text class="stat-label">总正确率</text>
             <view class="stat-icon is-success"><wd-icon name="check-circle" size="26rpx" color="#047857" /></view>
@@ -269,7 +280,7 @@ function goDocuments() {
             <view class="stat-track-fill" :style="{ width: accuracyPct + '%' }" />
           </view>
         </view>
-        <view class="stat-card">
+        <view class="stat-card" @tap="goCalendar">
           <view class="stat-head">
             <text class="stat-label">累计学习天数</text>
             <view class="stat-icon"><wd-icon name="calendar" size="26rpx" color="#4f46e5" /></view>
