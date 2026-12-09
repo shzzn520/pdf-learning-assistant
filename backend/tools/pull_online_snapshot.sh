@@ -20,6 +20,9 @@ REMOTE_DIR="/opt/pdflearning"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DEST="${SCRIPT_DIR}/../demo_online_latest.db"
+# Navicat 老版本打不开含中文的路径，额外镜像一份到纯英文目录
+MIRROR_DIR="${MIRROR_DIR:-/e/pdfdb}"
+MIRROR="${MIRROR_DIR}/demo_online_latest.db"
 
 echo "[1/2] 线上生成一致性快照..."
 ssh -i "$SSH_KEY" -o UserKnownHostsFile="$KNOWN_HOSTS" "$HOST" \
@@ -44,6 +47,14 @@ fi
 
 if [ "${1:-}" = "--history" ]; then
   cp "$DEST" "${SCRIPT_DIR}/../demo_online_$(date +%Y%m%d_%H%M%S).db"
+fi
+
+# 镜像到纯英文路径，供 Navicat 直接打开（规避中文路径无法打开的问题）
+mkdir -p "$MIRROR_DIR"
+if cp -f "$DEST" "$MIRROR" 2>/dev/null; then
+  echo "镜像: ${MIRROR}  （Navicat 请连这个路径）"
+else
+  echo "[warn] 无法写入镜像 ${MIRROR}，请先在 Navicat 中断开该连接"
 fi
 
 echo "完成: $DEST"
