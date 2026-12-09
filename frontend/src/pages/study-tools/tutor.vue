@@ -238,8 +238,15 @@ async function send(): Promise<void> {
   }
 }
 
-/** 返回进入本页的来源页面；来源缺失时正常回退。 */
+/**
+ * 返回：会话中先回到本页的知识点列表，再按来源页退出。
+ * 这样「退出对话」和「退出页面」是两级操作，不会一点返回就整页跳走。
+ */
 function back(): void {
+  if (session.value) {
+    void switchTopic()
+    return
+  }
   goBackFrom(from.value)
 }
 </script>
@@ -272,7 +279,6 @@ function back(): void {
         <text class="topic-label">正在讨论</text>
         <view class="topic-row">
           <text class="topic-title">{{ session.knowledge_title }}</text>
-          <text class="topic-action" @tap="switchTopic">切换知识点</text>
           <text class="topic-action" @tap="restart">重新开始</text>
         </view>
       </view>
