@@ -42,6 +42,21 @@ const starting = ref(false)
 const correctCount = ref(0)
 const answeredCount = ref(0)
 
+/** 已持久化的题目集（后端 questions 表，退出不丢）：配置页展示并支持继续练习 */
+const existing = ref<Question[]>([])
+const existingLoading = ref(false)
+/** 当前答题轮次是否为「继续练习」（区别于新生成的一组） */
+const resuming = ref(false)
+
+const existingTotal = computed(() => existing.value.length)
+const existingAnswered = computed(() => existing.value.filter((q) => q.answered).length)
+const existingUnanswered = computed(() => existingTotal.value - existingAnswered.value)
+/** 第一道未答题的下标；全部答完返回 -1 */
+const firstUnansweredIndex = computed(() => {
+  const at = existing.value.findIndex((q) => !q.answered)
+  return at
+})
+
 const current = computed(() => questions.value[index.value] || null)
 const type = computed(() => current.value?.question_type || 'single')
 const options = computed(() => current.value?.options || [])
@@ -79,8 +94,23 @@ onLoad((options_: Record<string, string>) => {
   kpTitle.value = decodeURIComponent(options_.title || '知识点')
   if (!knowledgeId.value) {
     uni.showToast({ title: '请从文档详情选择知识点', icon: 'none' })
+    return
   }
+  void loadExisting()
 })
+
+/** 拉取该知识点已持久化的题目与当前用户作答状态（题目退出后不丢失）。 */
+async function loadExisting(): Promise<void> {
+  if (!knowledgeId.value) return
+  existingLoading.value = true
+  try {
+    existing.value = (await questionApi.list(knowledgeId.value)) || []
+  } catch (e) {
+    /* 已提示 */
+  } finally {
+    existingLoading.value = false
+  }
+}
 
 function toggleType(value: QuestionType): void {
   const list = config.value.types
@@ -114,6 +144,7 @@ async function start(): Promise<void> {
     index.value = 0
     correctCount.value = 0
     answeredCount.value = 0
+    resuming.value = false
     resetAnswer()
     mode.value = 'quiz'
     // 告知来源构成，让“真题优先、AI 补足”的规则对用户可见
@@ -124,11 +155,32 @@ async function start(): Promise<void> {
       if (breakdown.ai) parts.push(`AI ${breakdown.ai}`)
       uni.showToast({ title: parts.join(' + '), icon: 'none' })
     }
+    // 新生成的题目并入已有题目集，恢复卡片保持最新
+    void loadExisting()
   } catch (e) {
     /* 已提示 */
   } finally {
     starting.value = false
   }
+}
+
+/** 继续练习：载入已持久化的题目，从第一道未答题开始；答过的题保留上次对错标记。 */
+function resume(): void {
+  if (!existingUnanswered.value) return
+  questions.value = existing.value.slice() // 复用同一批对象，提交后状态同步回写
+  index.value = Math.max(0, firstUnansweredIndex.value)
+  correctCount.value = 0
+  answeredCount.value = 0
+  resuming.value = true
+  resetAnswer()
+  mode.value = 'quiz'
+}
+
+/** 上一题：允许回到已答题查看历史结果或重新作答。 */
+function prev(): void {
+  if (index.value <= 0) return
+  index.value -= 1
+  resetAnswer()
 }
 
 function resetAnswer() {
@@ -175,6 +227,11 @@ async function submit(): Promise<void> {
     feedback.value = data
     answeredCount.value += 1
     if (data.is_correct) correctCount.value += 1
+    // 继续练习时把作答状态回写到题目对象（与已有题目集共享引用），
+    // 退出后重新进入仍能从未答的题继续
+    current.value.answered = true
+    current.value.answer_count = (current.value.answer_count || 0) + 1
+    current.value.last_is_correct = data.is_correct
   } catch (e) {
     /* 已提示 */
   } finally {
@@ -194,6 +251,7 @@ function next() {
 function restart() {
   mode.value = 'config'
   questions.value = []
+  resuming.value = false
   resetAnswer()
 }
 
@@ -221,6 +279,29 @@ function goBack() {
       <view class="card head">
         <view class="head-label">练习知识点</view>
         <view class="head-title">{{ kpTitle }}</view>
+      </view>
+
+      <!-- 已生成的题目集：题目已持久化，退出后可回到这里继续，未答题不会丢失 -->
+      <view v-if="existingTotal" class="card resume-card">
+        <view class="row between">
+          <view class="resume-title">已生成的题目</view>
+          <view class="t-caption t-muted">
+            共 {{ existingTotal }} 题 · 已答 {{ existingAnswered }} · 未答 {{ existingUnanswered }}
+          </view>
+        </view>
+        <view class="resume-track">
+          <view
+            class="resume-track-fill"
+            :style="{ width: existingTotal ? Math.round((existingAnswered / existingTotal) * 100) + '%' : '0%' }"
+          />
+        </view>
+        <button
+          class="btn btn-secondary btn-block mt24"
+          :disabled="!existingUnanswered || existingLoading"
+          @tap="resume"
+        >
+          {{ existingUnanswered ? `继续练习（未答 ${existingUnanswered} 题）` : '全部已答完，可再生成一组' }}
+        </button>
       </view>
 
       <view class="card">
@@ -267,6 +348,7 @@ function goBack() {
     <!-- 答题 -->
     <template v-else-if="mode === 'quiz' && current">
       <view class="progress-wrap">
+        <text class="prev-btn" :class="{ 'is-off': index === 0 }" @tap="prev">‹</text>
         <view class="progress-bar">
           <view class="progress-fill" :style="{ width: progress + '%' }" />
         </view>
@@ -280,6 +362,12 @@ function goBack() {
           <!-- 真题优先展示来源，AI 题明确标注，避免把生成题误当真题 -->
           <text v-if="current.source" class="badge badge-exam">{{ current.source.label }}</text>
           <text v-else class="badge badge-ai">AI 生成</text>
+          <!-- 继续练习时，答过的题展示上次作答结果 -->
+          <text
+            v-if="current.answered && !feedback"
+            class="badge"
+            :class="current.last_is_correct ? 'badge-success' : 'badge-danger'"
+          >已答 · 上次{{ current.last_is_correct ? '答对' : '答错' }}</text>
         </view>
         <view class="q-stem">{{ current.question_text }}</view>
 
@@ -421,6 +509,29 @@ function goBack() {
 }
 .mt24 { margin-top: $sp-4; }
 
+/* ---------- 恢复练习卡片 ---------- */
+.resume-card {
+  padding: $sp-4;
+}
+.resume-title {
+  font-size: $fs-body;
+  font-weight: 600;
+  color: $text-main;
+}
+.resume-track {
+  margin-top: $sp-3;
+  height: 10rpx;
+  border-radius: $radius-pill;
+  background: $bg-muted;
+  overflow: hidden;
+}
+.resume-track-fill {
+  height: 100%;
+  border-radius: $radius-pill;
+  background: linear-gradient(90deg, #818cf8, $primary);
+  transition: width $dur-base $ease-out;
+}
+
 /* ---------- 进度 ---------- */
 .progress-wrap {
   display: flex;
@@ -428,6 +539,19 @@ function goBack() {
   gap: $sp-2;
   padding: 0 4rpx;
 }
+.prev-btn {
+  width: 52rpx;
+  height: 52rpx;
+  line-height: 48rpx;
+  text-align: center;
+  border-radius: $radius-pill;
+  font-size: $fs-h2;
+  color: $text-secondary;
+  background: $bg-muted;
+  flex-shrink: 0;
+  transition: opacity $dur-fast $ease-out;
+}
+.prev-btn.is-off { opacity: 0.35; }
 .progress-bar {
   flex: 1;
   height: 12rpx;
@@ -619,6 +743,7 @@ function goBack() {
 @media (prefers-reduced-motion: reduce) {
   .opt,
   .progress-fill,
+  .resume-track-fill,
   .result-track-fill {
     transition-duration: 1ms;
   }

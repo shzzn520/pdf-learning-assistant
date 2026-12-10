@@ -60,14 +60,46 @@ def generate(kp_id: int, user_id: int, count: int, difficulty: str, types: List[
 
 
 def list_by_knowledge(kp_id: int, user_id: int) -> list:
-    """列出该知识点下的题目（不含答案）。"""
+    """列出该知识点下的题目（不含答案）。
+
+    每题附带当前用户的作答状态（answered / answer_count / last_is_correct），
+    供练习页「退出后继续」：题目本身已持久化，未作答的题保留，
+    重新进入时可从未答的第一题继续，答过的题展示上次对错。
+    """
     kp = get_owned_knowledge(kp_id, user_id)
     questions = db.session.execute(
         db.select(Question)
         .where(Question.knowledge_point_id == kp.id)
         .order_by(Question.id.asc())
     ).scalars().all()
-    return [q.to_dict() for q in questions]
+
+    # 聚合当前用户在本组题目上的作答记录：按题统计次数与最近一次对错
+    states: dict = {}
+    if questions:
+        records = db.session.execute(
+            db.select(AnswerRecord)
+            .where(
+                AnswerRecord.user_id == user_id,
+                AnswerRecord.question_id.in_([q.id for q in questions]),
+            )
+            .order_by(AnswerRecord.answered_at.asc(), AnswerRecord.id.asc())
+        ).scalars().all()
+        for record in records:
+            state = states.setdefault(
+                record.question_id, {"count": 0, "last_is_correct": None}
+            )
+            state["count"] += 1
+            state["last_is_correct"] = bool(record.is_correct)
+
+    result = []
+    for question in questions:
+        data = question.to_dict()
+        state = states.get(question.id)
+        data["answered"] = bool(state and state["count"])
+        data["answer_count"] = state["count"] if state else 0
+        data["last_is_correct"] = state["last_is_correct"] if state else None
+        result.append(data)
+    return result
 
 
 def answer(question_id: int, user_id: int, user_answer: str) -> dict:

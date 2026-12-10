@@ -109,6 +109,10 @@ export interface Question {
   /** ai=模型生成，exam=真题题库 */
   source_type?: 'ai' | 'exam'
   source?: QuestionSource
+  /** 当前用户作答状态（题目列表接口下发，用于退出后继续练习） */
+  answered?: boolean
+  answer_count?: number
+  last_is_correct?: boolean | null
 }
 
 export interface GenerateResult {
@@ -367,11 +371,74 @@ export interface AdminAnswer {
   id: number
   user_id: number
   nickname: string
+  question_id: number
   question_type: string
   question_text: string
   knowledge_point: string
+  user_answer: string | null
   is_correct: boolean
   answered_at: string | null
+}
+
+/** 文档详情：知识点列表带各自的题量与答题量。 */
+export interface AdminDocumentDetail {
+  id: number
+  filename: string
+  course_id: number
+  course_name: string
+  owner: string
+  owner_id: number
+  status: string
+  file_format: string
+  file_size: number
+  page_count: number
+  summary: string | null
+  error_message: string | null
+  deleted: boolean
+  created_at: string | null
+  /** 图片类文档的短时签名原图地址（相对路径，其它格式为空串） */
+  preview_url: string
+  knowledge_points: Array<{
+    id: number
+    title: string
+    page_start: number
+    page_end: number
+    questions: number
+    answers: number
+  }>
+  question_total: number
+  answer_total: number
+}
+
+/** 题目详情：完整题干/选项/答案解析 + 归属 + 作答统计。 */
+export interface AdminQuestionDetail {
+  id: number
+  question_type: string
+  difficulty: string
+  question_text: string
+  options: string[]
+  answer_text: string | null
+  explanation: string | null
+  source_type: string
+  knowledge_point: { id: number; title: string; page_start: number; page_end: number }
+  document: { id: number; filename: string }
+  course: { id: number; name: string }
+  owner: string
+  stats: { answers: number; correct: number; wrong: number; accuracy: number; users: number }
+}
+
+/** 某题的单条作答记录（后台核对用）。 */
+export interface AdminQuestionAnswer {
+  id: number
+  user_id: number
+  nickname: string
+  user_answer: string | null
+  is_correct: boolean
+  answered_at: string | null
+}
+
+export interface AdminQuestionAnswersPage extends AdminPage<AdminQuestionAnswer> {
+  correct: string
 }
 
 export interface AdminCheckin {

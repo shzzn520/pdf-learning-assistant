@@ -22,6 +22,8 @@
     { "path": "pages/stats/accuracy", "style": { "navigationBarTitleText": "正确率详情" } },
     { "path": "pages/admin/index", "style": { "navigationBarTitleText": "管理后台" } },
     { "path": "pages/admin/global", "style": { "navigationBarTitleText": "全站管理员后台" } },
+    { "path": "pages/admin/document", "style": { "navigationBarTitleText": "文档详情" } },
+    { "path": "pages/admin/question", "style": { "navigationBarTitleText": "题目详情" } },
     { "path": "pages/social/index", "style": { "navigationBarTitleText": "好友与排行", "enablePullDownRefresh": true } },
     { "path": "pages/chat/index", "style": { "navigationBarTitleText": "聊天" } },
     { "path": "pages/profile/index", "style": { "navigationBarTitleText": "个人中心", "enablePullDownRefresh": true } }

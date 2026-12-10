@@ -25,17 +25,34 @@ def create_app(config_object=Config) -> Flask:
 
     with app.app_context():
         os.makedirs(app.config["UPLOAD_FOLDER"], exist_ok=True)
-        db.create_all()                    # MVP 直接建表；生产改用 migrations
-        # create_all 只建表不补列：新加字段后旧库需补齐，否则报 no such column
-        from .schema_migrations import apply_migrations
-
-        added = apply_migrations()
-        if added:
-            app.logger.info("schema 自愈：补齐 %d 个缺失列", added)
+        _init_schema(app)
     from .parse_queue import start_worker
 
     start_worker(app)
     return app
+
+
+def _init_schema(app: Flask) -> None:
+    """建表 + 补列（create_all 只建表不补列：新加字段后旧库需补齐，否则报 no such column）。
+
+    gunicorn 多 worker 会并发执行这里：两个 worker 同时对 SQLite 建同一张表时，
+    后到者抛 `table xxx already exists`，此前会导致 worker 启动失败、master 退出、
+    systemd 重新拉起，服务中断数秒。此类竞态失败直接忽略——表/列已由另一个 worker
+    建好，本 worker 正常使用即可。
+    """
+    from .schema_migrations import apply_migrations
+
+    try:
+        db.create_all()                    # MVP 直接建表；生产改用 migrations
+        added = apply_migrations()
+        if added:
+            app.logger.info("schema 自愈：补齐 %d 个缺失列", added)
+    except Exception as exc:               # noqa: BLE001 竞态容错按消息匹配
+        message = str(exc).lower()
+        if "already exists" in message or "duplicate column" in message:
+            app.logger.warning("并发建表/补列竞态，另一 worker 已完成，忽略：%s", exc)
+        else:
+            raise
 
 
 def _init_cors(app: Flask) -> None:

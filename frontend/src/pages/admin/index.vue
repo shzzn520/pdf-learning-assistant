@@ -1,13 +1,12 @@
 <!-- 管理后台：沿用现有 uni-app 页面结构与设计令牌，集中管理本人课程与文档。 -->
 <script setup lang="ts">
 import { ref, computed } from 'vue'
-import { onLoad, onShow } from '@dcloudio/uni-app'
+import { onShow } from '@dcloudio/uni-app'
 import { courseApi, documentApi, statsApi } from '../../api'
-import { goBackFrom, navigateWithSource } from '../../utils/nav'
+import { navigateWithSource } from '../../utils/nav'
 import { DOC_STATUS_TEXT } from '../../utils/format'
 import type { Course, CourseDetail, StatsSummary } from '../../types/api'
 
-const from = ref('')
 const stats = ref<StatsSummary | null>(null)
 const courses = ref<Course[]>([])
 const selectedCourseId = ref(0)
@@ -84,9 +83,11 @@ async function createCourse(): Promise<void> {
   }
   saving.value = true
   try {
-    await courseApi.create({ name, description: form.value.description.trim() })
+    const created = await courseApi.create({ name, description: form.value.description.trim() })
     creating.value = false
     form.value = { name: '', description: '' }
+    // 新课程自动选中，省去再点一次课程列表
+    if (created?.id) selectedCourseId.value = created.id
     uni.showToast({ title: '课程已创建', icon: 'success' })
     await load()
   } catch (e) {
@@ -159,14 +160,10 @@ function removeDocument(id: number, name: string): void {
   })
 }
 
-function back(): void {
-  goBackFrom(from.value, 'pages/profile/index')
-}
-
-onLoad((options: Record<string, string>) => {
-  from.value = options.from || ''
-})
+/** 内容后台为纯管理界面：不再提供返回用户侧页面的入口，靠系统返回手势/浏览器返回离开。
+ *  onShow 重置统计卡选中态：从子页返回时不残留上次的下钻高亮。 */
 onShow(() => {
+  activeStat.value = ''
   load()
 })
 </script>
@@ -174,7 +171,6 @@ onShow(() => {
 <template>
   <view class="page stack">
     <view class="head row between">
-      <text class="section-action" @tap="back">‹ 返回</text>
       <text class="title">管理后台</text>
       <text class="t-caption t-muted">内容与课程管理</text>
     </view>

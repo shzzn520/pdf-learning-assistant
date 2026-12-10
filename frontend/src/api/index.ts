@@ -9,11 +9,14 @@ import type {
   AdminCheckin,
   AdminCourse,
   AdminDocument,
+  AdminDocumentDetail,
   AdminFriendship,
   AdminKnowledgePoint,
   AdminOverview,
   AdminPage,
   AdminQuestion,
+  AdminQuestionAnswersPage,
+  AdminQuestionDetail,
   AdminUser,
   AnswerDetails,
   AnswerResult,
@@ -84,8 +87,19 @@ export const adminApi = {
     get<AdminPage<AdminKnowledgePoint>>('/admin/knowledge-points', { keyword, page }, { header: { 'X-Admin-Key': key } }),
   questions: (key: string, keyword = '', page = 1) =>
     get<AdminPage<AdminQuestion>>('/admin/questions', { keyword, page }, { header: { 'X-Admin-Key': key } }),
-  answers: (key: string, keyword = '', page = 1, today = false) =>
-    get<AdminPage<AdminAnswer>>('/admin/answers', { keyword, page, today }, { header: { 'X-Admin-Key': key } }),
+  answers: (key: string, keyword = '', page = 1, today = false, correct = '') =>
+    get<AdminPage<AdminAnswer>>('/admin/answers', { keyword, page, today, correct }, { header: { 'X-Admin-Key': key } }),
+  /** 文档详情：知识点列表 + 题量/答题量汇总 */
+  documentDetail: (key: string, id: number) =>
+    get<AdminDocumentDetail>(`/admin/documents/${id}`, undefined, { header: { 'X-Admin-Key': key } }),
+  /** 题目详情：完整题干/选项/答案解析与作答统计 */
+  questionDetail: (key: string, id: number) =>
+    get<AdminQuestionDetail>(`/admin/questions/${id}`, undefined, { header: { 'X-Admin-Key': key } }),
+  /** 某题的作答记录，correct='1'|'0' 只看答对/答错 */
+  questionAnswers: (key: string, id: number, page = 1, correct = '') =>
+    get<AdminQuestionAnswersPage>(`/admin/questions/${id}/answers`, { page, correct }, {
+      header: { 'X-Admin-Key': key }
+    }),
   checkins: (key: string, keyword = '', page = 1, today = false) =>
     get<AdminPage<AdminCheckin>>('/admin/checkins', { keyword, page, today }, { header: { 'X-Admin-Key': key } }),
   friendships: (key: string, keyword = '', page = 1) =>

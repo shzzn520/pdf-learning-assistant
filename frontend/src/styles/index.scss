@@ -435,6 +435,17 @@ page {
    视口 >480px 时 rpx 已锁定为 0.5px/单位（见 uni.scss 注释），
    这里把「应用列」之外的原生容器一并收拢，避免导航栏/标签栏横跨整屏。
    ========================================================================== */
+/* 管理后台页面：隐藏 H5 原生顶栏左侧的返回箭头。
+   后台是纯管理界面，返回会退回用户侧页面（历史栈来自进入前的浏览）。
+   仅去掉左侧返回区，居中标题保留；小程序端无 uni-page-head 节点，不受影响。
+   放在媒体查询外：任意窗口宽度下后台都不应出现返回键。 */
+uni-page[data-page='pages/admin/global'] .uni-page-head-hd,
+uni-page[data-page='pages/admin/index'] .uni-page-head-hd,
+uni-page[data-page='pages/admin/document'] .uni-page-head-hd,
+uni-page[data-page='pages/admin/question'] .uni-page-head-hd {
+  display: none !important;
+}
+
 @media screen and (min-width: 481px) {
   /* 原生导航栏：与内容列同宽居中 */
   uni-page-head {
