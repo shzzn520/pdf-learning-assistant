@@ -6,17 +6,26 @@ import { get, post, put, del, upload } from './request'
 import type {
   AccuracyDetail,
   AdminAnswer,
+  AdminAuditLog,
+  AdminChatConversation,
+  AdminChatMessage,
   AdminCheckin,
+  AdminCheckinPage,
+  AdminCheckinDetail,
   AdminCourse,
+  AdminCourseDetail,
   AdminDocument,
   AdminDocumentDetail,
   AdminFriendship,
   AdminKnowledgePoint,
+  AdminKnowledgePointDetail,
   AdminOverview,
   AdminPage,
   AdminQuestion,
   AdminQuestionAnswersPage,
   AdminQuestionDetail,
+  AdminConversationDetail,
+  AdminRestriction,
   AdminUser,
   AnswerDetails,
   AnswerResult,
@@ -77,21 +86,28 @@ import type {
 export const adminApi = {
   overview: (key: string) =>
     get<AdminOverview>('/admin/overview', undefined, { header: { 'X-Admin-Key': key } }),
-  users: (key: string, keyword = '', page = 1, today = false) =>
-    get<AdminPage<AdminUser>>('/admin/users', { keyword, page, today }, { header: { 'X-Admin-Key': key } }),
-  courses: (key: string, keyword = '', page = 1) =>
-    get<AdminPage<AdminCourse>>('/admin/courses', { keyword, page }, { header: { 'X-Admin-Key': key } }),
-  documents: (key: string, keyword = '', page = 1) =>
-    get<AdminPage<AdminDocument>>('/admin/documents', { keyword, page }, { header: { 'X-Admin-Key': key } }),
-  knowledgePoints: (key: string, keyword = '', page = 1) =>
-    get<AdminPage<AdminKnowledgePoint>>('/admin/knowledge-points', { keyword, page }, { header: { 'X-Admin-Key': key } }),
-  questions: (key: string, keyword = '', page = 1) =>
-    get<AdminPage<AdminQuestion>>('/admin/questions', { keyword, page }, { header: { 'X-Admin-Key': key } }),
-  answers: (key: string, keyword = '', page = 1, today = false, correct = '') =>
-    get<AdminPage<AdminAnswer>>('/admin/answers', { keyword, page, today, correct }, { header: { 'X-Admin-Key': key } }),
+  /** size 为每页条数（后端上限 100），默认 20，与旧调用保持一致 */
+  users: (key: string, keyword = '', page = 1, today = false, size = 20) =>
+    get<AdminPage<AdminUser>>('/admin/users', { keyword, page, today, size }, { header: { 'X-Admin-Key': key } }),
+  courses: (key: string, keyword = '', page = 1, size = 20) =>
+    get<AdminPage<AdminCourse>>('/admin/courses', { keyword, page, size }, { header: { 'X-Admin-Key': key } }),
+  documents: (key: string, keyword = '', page = 1, size = 20) =>
+    get<AdminPage<AdminDocument>>('/admin/documents', { keyword, page, size }, { header: { 'X-Admin-Key': key } }),
+  knowledgePoints: (key: string, keyword = '', page = 1, size = 20) =>
+    get<AdminPage<AdminKnowledgePoint>>('/admin/knowledge-points', { keyword, page, size }, { header: { 'X-Admin-Key': key } }),
+  questions: (key: string, keyword = '', page = 1, size = 20) =>
+    get<AdminPage<AdminQuestion>>('/admin/questions', { keyword, page, size }, { header: { 'X-Admin-Key': key } }),
+  answers: (key: string, keyword = '', page = 1, today = false, correct = '', size = 20) =>
+    get<AdminPage<AdminAnswer>>('/admin/answers', { keyword, page, today, correct, size }, { header: { 'X-Admin-Key': key } }),
   /** 文档详情：知识点列表 + 题量/答题量汇总 */
   documentDetail: (key: string, id: number) =>
     get<AdminDocumentDetail>(`/admin/documents/${id}`, undefined, { header: { 'X-Admin-Key': key } }),
+  /** 课程详情：文档清单 + 知识点/题目/作答量汇总 */
+  courseDetail: (key: string, id: number) =>
+    get<AdminCourseDetail>(`/admin/courses/${id}`, undefined, { header: { 'X-Admin-Key': key } }),
+  /** 知识点详情：正文/摘要 + 归属链路 + 旗下题目与作答统计 */
+  knowledgePointDetail: (key: string, id: number) =>
+    get<AdminKnowledgePointDetail>(`/admin/knowledge-points/${id}`, undefined, { header: { 'X-Admin-Key': key } }),
   /** 题目详情：完整题干/选项/答案解析与作答统计 */
   questionDetail: (key: string, id: number) =>
     get<AdminQuestionDetail>(`/admin/questions/${id}`, undefined, { header: { 'X-Admin-Key': key } }),
@@ -100,21 +116,69 @@ export const adminApi = {
     get<AdminQuestionAnswersPage>(`/admin/questions/${id}/answers`, { page, correct }, {
       header: { 'X-Admin-Key': key }
     }),
-  checkins: (key: string, keyword = '', page = 1, today = false) =>
-    get<AdminPage<AdminCheckin>>('/admin/checkins', { keyword, page, today }, { header: { 'X-Admin-Key': key } }),
-  friendships: (key: string, keyword = '', page = 1) =>
-    get<AdminPage<AdminFriendship>>('/admin/friendships', { keyword, page }, { header: { 'X-Admin-Key': key } }),
+  checkins: (key: string, keyword = '', page = 1, today = false, userId = '', range = '', size = 20) =>
+    get<AdminCheckinPage>('/admin/checkins',
+      { keyword, page, today, user_id: userId, range, size }, { header: { 'X-Admin-Key': key } }),
+  userCheckins: (key: string, userId: number) =>
+    get<AdminCheckinDetail>(`/admin/users/${userId}/checkins`, undefined,
+      { header: { 'X-Admin-Key': key } }),
+  friendships: (key: string, keyword = '', page = 1, size = 20) =>
+    get<AdminPage<AdminFriendship>>('/admin/friendships', { keyword, page, size }, { header: { 'X-Admin-Key': key } }),
+
+  /* ---------------- 互动审核：会话 / 消息 / 限制 / 留痕 ---------------- */
+  chatConversations: (key: string, keyword = '', page = 1,
+    userId = '', conversationId = '', range = '', size = 20) =>
+    get<AdminPage<AdminChatConversation>>('/admin/chat/conversations',
+      { keyword, page, user_id: userId, conversation_id: conversationId, range, size },
+      { header: { 'X-Admin-Key': key } }),
+  chatConversationDetail: (key: string, id: number) =>
+    get<AdminConversationDetail>(`/admin/chat/conversations/${id}`, undefined,
+      { header: { 'X-Admin-Key': key } }),
+  chatMessages: (key: string, keyword = '', page = 1,
+    userId = '', conversationId = '', range = '', status = '', size = 20) =>
+    get<AdminPage<AdminChatMessage>>('/admin/chat/messages',
+      { keyword, page, user_id: userId, conversation_id: conversationId, range, status, size },
+      { header: { 'X-Admin-Key': key } }),
+  moderateMessage: (key: string, id: number, action: 'flag' | 'hide' | 'restore', reason: string) =>
+    post<{ id: number; state: string; reason: string }>(`/admin/chat/messages/${id}/moderate`,
+      { action, reason }, { header: { 'X-Admin-Key': key } }),
+  deleteChatMessage: (key: string, id: number, reason: string) =>
+    del<{ id: number; deleted: boolean }>(`/admin/chat/messages/${id}`, { reason },
+      { header: { 'X-Admin-Key': key } }),
+  chatRestrictions: (key: string, keyword = '', page = 1, size = 20) =>
+    get<AdminPage<AdminRestriction>>('/admin/chat/restrictions', { keyword, page, size },
+      { header: { 'X-Admin-Key': key } }),
+  restrictUser: (key: string, id: number, reason: string) =>
+    post<{ user_id: number; active: boolean; reason: string }>(`/admin/chat/users/${id}/restrict`,
+      { reason }, { header: { 'X-Admin-Key': key } }),
+  unrestrictUser: (key: string, id: number, reason: string) =>
+    del<{ user_id: number; active: boolean; reason: string }>(`/admin/chat/users/${id}/restrict`,
+      { reason }, { header: { 'X-Admin-Key': key } }),
+  removeFriendship: (key: string, id: number, reason: string) =>
+    del<{ id: number; removed: number; bidirectional: boolean }>(`/admin/chat/friendships/${id}`,
+      { reason }, { header: { 'X-Admin-Key': key } }),
+  auditLogs: (key: string, keyword = '', page = 1, action = '', range = '', size = 20) =>
+    get<AdminPage<AdminAuditLog>>('/admin/audit-logs', { keyword, page, action, range, size },
+      { header: { 'X-Admin-Key': key } }),
+
   removeUser: (key: string, id: number) =>
     del<{ deleted: boolean; id: number }>(`/admin/users/${id}`, undefined, { header: { 'X-Admin-Key': key } }),
   removeCourse: (key: string, id: number) =>
     del<{ deleted: boolean; id: number }>(`/admin/courses/${id}`, undefined, { header: { 'X-Admin-Key': key } }),
   removeDocument: (key: string, id: number) =>
-    del<{ deleted: boolean; id: number }>(`/admin/documents/${id}`, undefined, { header: { 'X-Admin-Key': key } })
+    del<{ deleted: boolean; id: number }>(`/admin/documents/${id}`, undefined, { header: { 'X-Admin-Key': key } }),
+  removeKnowledgePoint: (key: string, id: number) =>
+    del<{ deleted: boolean; id: number; questions: number }>(`/admin/knowledge-points/${id}`, undefined,
+      { header: { 'X-Admin-Key': key } })
 }
 
 export const authApi = {
-  /** 测试登录：nickname → { token, user } */
-  testLogin: (nickname: string) => post<LoginData>('/auth/test-login', { nickname }),
+  /** 账号注册：nickname + password → { token, user } */
+  register: (nickname: string, password: string) =>
+    post<LoginData>('/auth/register', { nickname, password }),
+  /** 密码登录：nickname + password → { token, user } */
+  login: (nickname: string, password: string) =>
+    post<LoginData>('/auth/login', { nickname, password }),
   /** 微信登录：code → { token, user } */
   wechatLogin: (code: string, nickname?: string, avatarUrl?: string) =>
     post<LoginData>('/auth/wechat-login', { code, nickname, avatar_url: avatarUrl })
@@ -190,7 +254,7 @@ export const questionApi = {
     post<GenerateResult>(`/knowledge/${knowledgeId}/generate-questions`, {
       knowledge_point_id: knowledgeId,
       ...data
-    }),
+    }, { timeout: 120000 }), // 真实模型出题：20 题实测约 36s，不能用默认 20s
   list: (knowledgeId: number) => get<Question[]>(`/questions/${knowledgeId}`),
   /** 提交答案 → { is_correct, correct_answer, explanation } */
   answer: (questionId: number, answer: string) =>

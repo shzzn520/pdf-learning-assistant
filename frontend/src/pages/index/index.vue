@@ -1,17 +1,19 @@
 <!-- 首页（spec 3 首页）：今日复习、打卡状态、最近课程、累计答题与正确率。 -->
 <script setup lang="ts">
 import { ref, computed } from 'vue'
-import { onShow, onPullDownRefresh } from '@dcloudio/uni-app'
+import { onLoad, onShow, onPullDownRefresh } from '@dcloudio/uni-app'
 import { courseApi, statsApi } from '../../api'
 import { useUserStore } from '../../stores/user'
 import { fromNow } from '../../utils/format'
 import { navigateWithSource } from '../../utils/nav'
+import { ensureLogin } from '../../utils/guard'
 import type { Course, StatsSummary } from '../../types/api'
 import CountUp from '../../components/animate/CountUp.vue'
 import FadeIn from '../../components/animate/FadeIn.vue'
 import FlipNumber from '../../components/animate/FlipNumber.vue'
 import TapRipple from '../../components/animate/TapRipple.vue'
 import PointsBadge from '../../components/animate/PointsBadge.vue'
+import StateBlock from '../../components/State/State.vue'
 
 const user = useUserStore()
 const stats = ref<StatsSummary>({
@@ -31,6 +33,11 @@ const stats = ref<StatsSummary>({
 })
 const courses = ref<Course[]>([])
 const loading = ref(true)
+/** 首页数据是否加载失败：失败时不再把 0 当成真实值展示 */
+const loadError = ref('')
+/** 「已上传文档」下钻时高亮的课程，2.4s 后自动淡出 */
+const highlightId = ref(0)
+let highlightTimer: ReturnType<typeof setTimeout> | undefined
 /** 打卡请求进行中：避免连点重复提交 */
 const checking = ref(false)
 /** 打卡/复习获得的积分，传给积分徽标做「+N」上浮提示 */
@@ -63,28 +70,26 @@ const accuracyPct = computed(() => {
   return Math.max(0, Math.min(100, raw))
 })
 
-function ensureLogin() {
-  user.restore()
-  if (!user.isLogin) {
-    uni.reLaunch({ url: '/pages/login/index' })
-    return false
-  }
-  return true
-}
-
 async function load(silent = false): Promise<void> {
   if (!ensureLogin()) return
   if (!silent) loading.value = true
+  loadError.value = ''
   try {
     const [summary, list] = await Promise.all([statsApi.summary(), courseApi.list()])
     stats.value = summary || stats.value
     courses.value = list || []
   } catch (e) {
-    /* 请求层已提示 */
+    // 接口失败与「真的是 0」必须区分：否则用户看到的是「累计 0 次练习」
+    loadError.value = '数据没能加载出来，可能是网络或服务暂时不可用'
   } finally {
     loading.value = false
   }
 }
+
+onLoad(() => {
+  // tabBar 首屏同步挡一下未登录，避免先渲染一屏空数据再跳登录
+  ensureLogin()
+})
 
 onShow(() => {
   pageTick.value++
@@ -181,11 +186,35 @@ function goTodayAnswers() {
 function goAccuracy() {
   navigateWithSource('/pages/stats/accuracy')
 }
-// 「已上传文档」应进入课程详情查看文档，而不是跳到知识点收藏页
+/**
+ * 「已上传文档」不再替用户挑一门课跳过去（多课程时等于随机），
+ * 改为滚到「我的课程」并高亮有文档的课程，由用户自己选。
+ */
 function goDocuments() {
-  const course = courses.value.find((item) => (item.document_count || 0) > 0)
-  if (course) goCourse(course.id)
-  else uni.showToast({ title: '还没有文档，先上传一份资料', icon: 'none' })
+  if (!totalDocuments.value) {
+    uni.showToast({ title: '还没有文档，先上传一份资料', icon: 'none' })
+    return
+  }
+  const query = uni.createSelectorQuery()
+  query.select('#course-anchor').boundingClientRect()
+  query.selectViewport().scrollOffset()
+  query.exec((res: unknown[]) => {
+    const rect = res && (res[0] as { top?: number })
+    const viewport = res && (res[1] as { scrollTop?: number })
+    if (!rect || typeof rect.top !== 'number' || !viewport) return
+    uni.pageScrollTo({
+      scrollTop: rect.top + (viewport.scrollTop || 0) - 12,
+      duration: 300
+    })
+  })
+
+  const first = courses.value.find((item) => (item.document_count || 0) > 0)
+  if (!first) return
+  highlightId.value = first.id
+  if (highlightTimer) clearTimeout(highlightTimer)
+  highlightTimer = setTimeout(() => {
+    highlightId.value = 0
+  }, 2400)
 }
 </script>
 
@@ -197,7 +226,8 @@ function goDocuments() {
         <view class="flex-1">
           <view class="greet-hi">{{ greeting }}，{{ user.nickname || '同学' }}</view>
           <view class="greet-sub">
-            累计 {{ stats.total_answered }} 次练习 · 正确率 {{ Math.round((stats.correct_rate || 0) * 100) }}%
+            <template v-if="loadError">数据暂时没取到，下拉或点下方重试</template>
+            <template v-else>累计 {{ stats.total_answered }} 次练习 · 正确率 {{ Math.round((stats.correct_rate || 0) * 100) }}%</template>
           </view>
         </view>
         <view class="avatar greet-avatar">{{ user.initial }}</view>
@@ -208,8 +238,18 @@ function goDocuments() {
       </view>
     </FadeIn>
 
+    <!-- 加载失败：显式区分「取不到」与「真的是 0」，避免像数据被清空 -->
+    <StateBlock
+      v-if="loadError"
+      state="error"
+      title="首页数据加载失败"
+      :desc="loadError"
+      action-text="重新加载"
+      @action="load(false)"
+    />
+
     <!-- 今日复习 + 打卡 -->
-    <FadeIn :trigger="pageTick" :delay="130">
+    <FadeIn v-if="!loadError" :trigger="pageTick" :delay="130">
       <view class="hero-card">
         <view class="hero-top row between">
           <text class="hero-label">今日待复习</text>
@@ -267,7 +307,7 @@ function goDocuments() {
     </FadeIn>
 
     <!-- 数据概览 -->
-    <FadeIn :trigger="pageTick" :delay="260">
+    <FadeIn v-if="!loadError" :trigger="pageTick" :delay="260">
       <view class="grid-2">
         <view class="stat-card is-accent" @tap="goTodayAnswers">
           <view class="stat-head">
@@ -303,7 +343,7 @@ function goDocuments() {
       </view>
     </FadeIn>
 
-    <view v-if="stats.recommendations.length" class="stack">
+    <view v-if="stats.recommendations.length && !loadError" class="stack">
       <view class="section-head">
         <text class="section-title">建议优先巩固</text>
         <text class="section-action" @tap="goReview">查看复习计划 ›</text>
@@ -353,7 +393,8 @@ function goDocuments() {
       </view>
     </FadeIn>
 
-    <!-- 课程 -->
+    <!-- 课程：作为「已上传文档」的下钻锚点 -->
+    <view id="course-anchor" class="course-anchor" />
     <FadeIn :trigger="pageTick" :delay="380">
       <view class="section-head">
         <text class="section-title">我的课程</text>
@@ -367,7 +408,7 @@ function goDocuments() {
       </view>
     </FadeIn>
 
-    <FadeIn v-else-if="!courses.length" :trigger="pageTick" :delay="480">
+    <FadeIn v-else-if="!courses.length && !loadError" :trigger="pageTick" :delay="480">
       <view class="card empty">
         <wd-icon name="books" size="72rpx" color="#dfe3ee" />
         <text class="empty-title">还没有课程</text>
@@ -378,12 +419,13 @@ function goDocuments() {
       </view>
     </FadeIn>
 
-    <FadeIn v-else :trigger="pageTick" :delay="480">
+    <FadeIn v-else-if="courses.length" :trigger="pageTick" :delay="480">
       <view class="card card-flat course-list">
         <view
           v-for="item in courses"
           :key="item.id"
           class="list-item"
+          :class="{ 'is-highlight': highlightId === item.id }"
           hover-class="list-item-hover"
           @tap="goCourse(item.id)"
         >
@@ -662,6 +704,20 @@ function goDocuments() {
 }
 
 /* ---------- 课程列表 ---------- */
+/* 下钻锚点：零高度占位，只为 pageScrollTo 取坐标，不参与布局 */
+.course-anchor {
+  height: 1rpx;
+}
+/* 「已上传文档」下钻高亮：左侧主色细条 + 浅底，2.4s 后自动褪去 */
+.list-item.is-highlight {
+  background: $primary-lighter;
+  box-shadow: inset 6rpx 0 0 $primary;
+  animation: course-highlight 2.4s $ease-out;
+}
+@keyframes course-highlight {
+  0% { background: $primary-light; }
+  100% { background: $primary-lighter; }
+}
 .course-list {
   padding: $sp-1 $sp-4;
 }

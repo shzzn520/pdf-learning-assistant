@@ -15,7 +15,7 @@ export interface User {
   created_at: string
 }
 
-/** POST /auth/test-login、/auth/wechat-login */
+/** POST /auth/login、/auth/register、/auth/wechat-login */
 export interface LoginData {
   token: string
   user: User
@@ -169,8 +169,17 @@ export interface Mistake {
   question_text: string
   question_type: QuestionType
   options: string[]
+  difficulty: Difficulty
   knowledge_point_id: number
   knowledge_title: string
+  /** 最近一次答错时提交的答案 */
+  user_answer: string
+  /** 可读的正确答案（选择题含选项全文） */
+  correct_answer: string
+  /** 题目解析 */
+  explanation: string
+  source_type: 'ai' | 'exam'
+  source?: { label: string } | null
   wrong_count: number
   last_answered_at: string
 }
@@ -297,9 +306,16 @@ export interface AdminOverview {
   answer_records: number
   review_tasks: number
   checkins: number
+  /** 打过卡的人数：打卡列表按用户聚合，实体条数用它才对得上 */
+  checkin_users: number
   favorites: number
   friendships: number
   chat_conversations: number
+  chat_messages: number
+  chat_flagged: number
+  chat_hidden: number
+  restricted_users: number
+  audit_logs: number
   tutor_sessions: number
   mock_exams: number
   total_points: number
@@ -318,6 +334,7 @@ export interface AdminUser {
   documents: number
   answers: number
   checkins: number
+  restricted: boolean
   created_at: string | null
 }
 
@@ -410,6 +427,75 @@ export interface AdminDocumentDetail {
   answer_total: number
 }
 
+/** 课程详情：归属用户 + 文档清单（各带知识点/题目/作答量）+ 全课程汇总。 */
+export interface AdminCourseDetail {
+  id: number
+  name: string
+  description: string | null
+  deleted: boolean
+  created_at: string | null
+  owner: string
+  owner_id: number
+  documents: Array<{
+    id: number
+    filename: string
+    status: string
+    file_format: string
+    page_count: number
+    deleted: boolean
+    created_at: string | null
+    knowledge_points: number
+    questions: number
+    answers: number
+  }>
+  stats: {
+    documents: number
+    knowledge_points: number
+    questions: number
+    answers: number
+    mock_exams: number
+  }
+}
+
+/** 知识点详情：正文/摘要/来源位置 + 归属链路 + 旗下题目与作答统计。 */
+export interface AdminKnowledgePointDetail {
+  id: number
+  title: string
+  section_title: string | null
+  summary: string | null
+  content: string
+  /** 正文超长时后端只下发前若干字符 */
+  content_truncated: boolean
+  page_start: number
+  page_end: number
+  created_at: string | null
+  document: { id: number; filename: string; file_format: string; page_count: number }
+  course: { id: number; name: string }
+  owner: string
+  owner_id: number
+  questions: Array<{
+    id: number
+    question_type: string
+    difficulty: string
+    source_type: string
+    question_text: string
+    answers: number
+    correct: number
+  }>
+  stats: {
+    questions: number
+    answers: number
+    correct: number
+    wrong: number
+    accuracy: number
+    users: number
+    favorites: number
+    flashcards: number
+    review_tasks: number
+    tutor_sessions: number
+  }
+}
+
 /** 题目详情：完整题干/选项/答案解析 + 归属 + 作答统计。 */
 export interface AdminQuestionDetail {
   id: number
@@ -447,6 +533,29 @@ export interface AdminCheckin {
   nickname: string
   checkin_date: string | null
   created_at: string | null
+  /** 该用户累计打卡天数（按用户全量记录算，不受筛选影响） */
+  checkin_days: number
+  /** 该用户当前连续打卡天数（今天未打卡则从昨天往前数） */
+  streak: number
+  /** 该用户首次打卡日期 */
+  first_date: string | null
+}
+
+/** 打卡详情：最近 N 天逐日状态 + 累计/连续/本月统计 */
+export interface AdminCheckinDetail {
+  user_id: number
+  nickname: string
+  avatar_url: string | null
+  total: number
+  streak: number
+  month_count: number
+  first_date: string | null
+  last_date: string | null
+  window: { start: string | null; end: string | null; days: number }
+  /** 最近 10 次打卡的具体时刻（UTC，前端本地化展示） */
+  records: Array<{ date: string | null; checkin_at: string | null }>
+  today_at: string | null
+  recent: Array<{ date: string | null; checked: boolean; is_today: boolean }>
 }
 
 export interface AdminFriendship {
@@ -456,6 +565,82 @@ export interface AdminFriendship {
   friend_id: number
   friend: string
   status: string
+  /** 该好友对在库里的记录条数：2 表示双向互认（列表已合并为一行），1 表示只有单边 */
+  records: number
+  conversation_id: number
+  created_at: string | null
+}
+
+/** 互动审核：会话列表行 */
+export interface AdminChatConversation {
+  id: number
+  user_id: number
+  user: string
+  peer_id: number
+  peer: string
+  last_message: string
+  last_message_at: string | null
+  created_at: string | null
+  messages: number
+  flagged: number
+  hidden: number
+  owner_restricted: boolean
+  peer_restricted: boolean
+}
+
+/** 互动审核：消息列表行 / 详情中的单条消息 */
+export interface AdminChatMessage {
+  id: number
+  conversation_id?: number
+  sender_id: number
+  sender: string
+  participants?: string
+  content: string
+  created_at: string | null
+  state: string
+  reason?: string
+  operator?: string
+}
+
+/** 互动审核：会话详情 */
+export interface AdminConversationDetail {
+  id: number
+  user_id: number
+  user: string
+  peer_id: number
+  peer: string
+  created_at: string | null
+  last_message_at: string | null
+  messages: AdminChatMessage[]
+  stats: { total: number; flagged: number; hidden: number }
+  participants: Array<{ user_id: number; nickname: string; restricted: boolean }>
+  audit_logs: AdminAuditLog[]
+}
+
+/** 互动审核：用户互动限制 */
+export interface AdminRestriction {
+  id: number
+  user_id: number
+  nickname: string
+  active: boolean
+  reason: string
+  operator: string
+  key_hint: string
+  updated_at: string | null
+}
+
+/** 互动审核：操作留痕 */
+export interface AdminAuditLog {
+  id: number
+  action: string
+  target_type: string
+  target_id: number | null
+  target_label: string
+  conversation_id: number | null
+  reason: string
+  detail: string
+  operator: string
+  key_hint: string
   created_at: string | null
 }
 
@@ -464,6 +649,11 @@ export interface AdminPage<T> {
   total: number
   page: number
   size: number
+}
+
+/** 打卡列表按用户聚合：total 是用户数，checkin_records 才是打卡次数 */
+export interface AdminCheckinPage extends AdminPage<AdminCheckin> {
+  checkin_records?: number
 }
 
 /** 阶段学情报告：纯本地聚合，无云端个性化推荐 */

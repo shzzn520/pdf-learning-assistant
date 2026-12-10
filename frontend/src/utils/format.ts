@@ -24,6 +24,13 @@ export function formatDateTime(value?: string | null): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
+/** 本地化的 HH:mm:ss（打卡等需要精确到分秒的场景）。 */
+export function formatClock(value?: string | null): string {
+  const date = parseUTC(value)
+  if (!date) return ''
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+}
+
 /** 本地化的 YYYY-MM-DD。 */
 export function formatDate(value?: string | null): string {
   const date = parseUTC(value)

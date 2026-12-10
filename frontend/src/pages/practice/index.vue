@@ -8,6 +8,7 @@ import type { AnswerResult, Difficulty, Question, QuestionType } from '../../typ
 import CountUp from '../../components/animate/CountUp.vue'
 import FadeIn from '../../components/animate/FadeIn.vue'
 import TapRipple from '../../components/animate/TapRipple.vue'
+import StateBlock from '../../components/State/State.vue'
 
 const knowledgeId = ref(null)
 const kpTitle = ref('')
@@ -45,6 +46,8 @@ const answeredCount = ref(0)
 /** 已持久化的题目集（后端 questions 表，退出不丢）：配置页展示并支持继续练习 */
 const existing = ref<Question[]>([])
 const existingLoading = ref(false)
+/** 已生成题目拉取失败：失败时不能显示「全部已答完」，否则像题目被清空 */
+const existingError = ref('')
 /** 当前答题轮次是否为「继续练习」（区别于新生成的一组） */
 const resuming = ref(false)
 
@@ -63,6 +66,8 @@ const options = computed(() => current.value?.options || [])
 const isMultiple = computed(() => type.value === 'multiple')
 /** 填空与简答均为文本输入作答 */
 const isFill = computed(() => type.value === 'fill' || type.value === 'essay')
+/** 简答题需要多行书写、保留空格与换行，单独用 textarea；填空仍用单行 input */
+const isEssay = computed(() => type.value === 'essay')
 const progress = computed(() =>
   questions.value.length ? Math.round(((index.value + (feedback.value ? 1 : 0)) / questions.value.length) * 100) : 0
 )
@@ -103,10 +108,12 @@ onLoad((options_: Record<string, string>) => {
 async function loadExisting(): Promise<void> {
   if (!knowledgeId.value) return
   existingLoading.value = true
+  existingError.value = ''
   try {
     existing.value = (await questionApi.list(knowledgeId.value)) || []
   } catch (e) {
-    /* 已提示 */
+    // 保持 existing 原值，并显式提示失败，避免把「没取到」当成「还没有题目」
+    existingError.value = '已生成的题目没能加载出来，可重试或直接开始练习'
   } finally {
     existingLoading.value = false
   }
@@ -200,9 +207,9 @@ function choose(index_: number): void {
   }
 }
 
-/** 组装提交值：单选传字母、多选传字母集合、判断传选项原文、填空传文本。 */
+/** 组装提交值：单选传字母、多选传字母集合、判断传选项原文、填空传文本、简答原样保留空格与换行。 */
 function buildAnswer(): string {
-  if (isFill.value) return fillText.value.trim()
+  if (isFill.value) return isEssay.value ? fillText.value : fillText.value.trim()
   if (isMultiple.value) {
     return picked.value
       .slice()
@@ -281,8 +288,19 @@ function goBack() {
         <view class="head-title">{{ kpTitle }}</view>
       </view>
 
+      <!-- 已生成题目集取不到：显式报错 + 重试，而不是静默按「没有题目」处理 -->
+      <StateBlock
+        v-if="existingError"
+        state="error"
+        title="题目加载失败"
+        :desc="existingError"
+        action-text="重试"
+        @action="loadExisting()"
+      />
+      <StateBlock v-else-if="existingLoading && !existingTotal" state="loading" :rows="2" />
+
       <!-- 已生成的题目集：题目已持久化，退出后可回到这里继续，未答题不会丢失 -->
-      <view v-if="existingTotal" class="card resume-card">
+      <view v-else-if="existingTotal" class="card resume-card">
         <view class="row between">
           <view class="resume-title">已生成的题目</view>
           <view class="t-caption t-muted">
@@ -385,16 +403,29 @@ function goBack() {
           </view>
         </view>
 
-        <!-- 填空 -->
+        <!-- 填空：单行输入 -->
         <input
-          v-else
+          v-else-if="!isEssay"
           v-model="fillText"
           class="field fill-input"
           :disabled="!!feedback"
-          :placeholder="type === 'essay' ? '请输入简答要点' : '请输入答案'"
+          placeholder="请输入答案"
           placeholder-class="field-ph"
           confirm-type="done"
         />
+
+        <!-- 简答：多行输入，保留空格与换行，长答案可另起一行继续书写 -->
+        <textarea
+          v-else
+          v-model="fillText"
+          class="field essay-input"
+          :disabled="!!feedback"
+          maxlength="2000"
+          placeholder="请在空格内填写答案，可根据需要换行；答案较长时可另起一行继续书写"
+          placeholder-class="field-ph"
+          auto-height
+        />
+        <view v-if="isEssay && !feedback" class="essay-tip">支持空格与换行，长答案可另起一行书写</view>
 
         <!-- 判分反馈 -->
         <FadeIn v-if="feedback">
@@ -649,6 +680,22 @@ function goBack() {
   margin-top: $sp-3;
   height: 96rpx;
 }
+/* 简答题：多行文本域，保留空格与换行 */
+.essay-input {
+  margin-top: $sp-3;
+  width: 100%;
+  min-height: 200rpx;
+  padding: $sp-3;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+  box-sizing: border-box;
+}
+.essay-tip {
+  margin-top: $sp-2;
+  font-size: $fs-caption;
+  color: $text-muted;
+}
 
 /* ---------- 反馈 ---------- */
 .feedback {
@@ -679,6 +726,8 @@ function goBack() {
   font-size: $fs-body-sm;
   color: $text-main;
   line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 .fb-k {
   font-weight: 600;

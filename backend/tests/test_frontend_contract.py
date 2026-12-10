@@ -204,7 +204,11 @@ def test_mistakes_shape_and_removal(client, auth):
     mistakes = client.get(f"{API}/mistakes", headers=auth).get_json()["data"]
     assert mistakes
     assert {"record_id", "question_id", "question_type", "question_text",
-            "knowledge_title", "wrong_count", "last_answered_at"} <= set(mistakes[0])
+            "knowledge_title", "wrong_count", "last_answered_at",
+            # 题目详情视图依赖这些既有数据字段
+            "options", "difficulty", "user_answer", "correct_answer",
+            "explanation", "source_type"} <= set(mistakes[0])
+    assert mistakes[0]["user_answer"] == "一定错误"
 
     removed = client.delete(f"{API}/mistakes/{mistakes[0]['record_id']}", headers=auth)
     assert removed.status_code == 200

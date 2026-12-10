@@ -9,8 +9,9 @@ from functools import wraps
 from flask import Blueprint, current_app, request
 
 from ..errors import BizError, ErrorCode
-from ..services import admin_service
-from .utils import ok
+from ..schemas import AdminModerateIn, AdminReasonIn
+from ..services import admin_service, chat_moderation_service
+from .utils import json_body, ok
 
 bp = Blueprint("admin", __name__)
 
@@ -45,6 +46,13 @@ def _paging():
 def _today():
     """today=1/true 时只看当日数据（供概览「今日」指标下钻）。"""
     return request.args.get("today", "") in ("1", "true", "True")
+
+
+def _operator():
+    """操作人与密钥指纹：操作人只取可选请求头，密钥原文只用于生成指纹。"""
+    key = request.headers.get("X-Admin-Key", "")
+    operator = request.headers.get("X-Admin-Operator", "管理员").strip() or "管理员"
+    return operator[:64], chat_moderation_service.key_hint(key)
 
 
 @bp.get("/admin/overview")
@@ -110,6 +118,18 @@ def document_detail(document_id: int):
     return ok(admin_service.document_detail(document_id))
 
 
+@bp.get("/admin/courses/<int:course_id>")
+@admin_required
+def course_detail(course_id: int):
+    return ok(admin_service.course_detail(course_id))
+
+
+@bp.get("/admin/knowledge-points/<int:knowledge_point_id>")
+@admin_required
+def knowledge_point_detail(knowledge_point_id: int):
+    return ok(admin_service.knowledge_point_detail(knowledge_point_id))
+
+
 @bp.get("/admin/questions/<int:question_id>")
 @admin_required
 def question_detail(question_id: int):
@@ -128,8 +148,20 @@ def question_answers(question_id: int):
 @bp.get("/admin/checkins")
 @admin_required
 def checkins():
+    """打卡记录检索：昵称 / 用户 ID / 时间范围（today、7d、30d）。"""
     page, size = _paging()
-    return ok(admin_service.checkins(request.args.get("keyword", "").strip(), page, size, _today()))
+    return ok(admin_service.checkins(
+        request.args.get("keyword", "").strip(), page, size, _today(),
+        user_id=request.args.get("user_id", ""),
+        range_key=request.args.get("range", ""),
+    ))
+
+
+@bp.get("/admin/users/<int:user_id>/checkins")
+@admin_required
+def user_checkins(user_id: int):
+    """单用户打卡详情：累计、连续、本月与最近 30 天逐日状态。"""
+    return ok(admin_service.checkin_detail(user_id))
 
 
 @bp.get("/admin/friendships")
@@ -137,6 +169,112 @@ def checkins():
 def friendships():
     page, size = _paging()
     return ok(admin_service.friendships(request.args.get("keyword", "").strip(), page, size))
+
+
+# ---------------------------------------------------------------- 互动审核
+
+@bp.get("/admin/chat/conversations")
+@admin_required
+def chat_conversations():
+    """会话检索：用户 ID / 会话 ID / 时间范围 / 关键词（昵称、内容、会话号）。"""
+    page, size = _paging()
+    return ok(chat_moderation_service.conversations(
+        request.args.get("keyword", "").strip(), page, size,
+        user_id=request.args.get("user_id", ""),
+        conversation_id=request.args.get("conversation_id", ""),
+        range_key=request.args.get("range", ""),
+    ))
+
+
+@bp.get("/admin/chat/conversations/<int:conversation_id>")
+@admin_required
+def chat_conversation_detail(conversation_id: int):
+    """会话详情：参与双方、全部消息（含隐藏）、审核态与处理记录。"""
+    return ok(chat_moderation_service.conversation_detail(conversation_id))
+
+
+@bp.get("/admin/chat/messages")
+@admin_required
+def chat_messages():
+    """消息检索：跨会话按用户、会话、时间、关键词与审核状态过滤。"""
+    page, size = _paging()
+    return ok(chat_moderation_service.messages(
+        request.args.get("keyword", "").strip(), page, size,
+        user_id=request.args.get("user_id", ""),
+        conversation_id=request.args.get("conversation_id", ""),
+        range_key=request.args.get("range", ""),
+        status=request.args.get("status", ""),
+    ))
+
+
+@bp.post("/admin/chat/messages/<int:message_id>/moderate")
+@admin_required
+def moderate_message(message_id: int):
+    """标记违规 / 隐藏 / 恢复消息，必填原因并写入审计记录。"""
+    data = json_body(AdminModerateIn)
+    operator, hint = _operator()
+    return ok(chat_moderation_service.moderate_message(
+        message_id, data.action, data.reason, operator, hint
+    ))
+
+
+@bp.delete("/admin/chat/messages/<int:message_id>")
+@admin_required
+def remove_chat_message(message_id: int):
+    """物理删除消息；原文进入审计日志，会话预览同步刷新。"""
+    data = json_body(AdminReasonIn)
+    operator, hint = _operator()
+    return ok(chat_moderation_service.delete_message(message_id, data.reason, operator, hint))
+
+
+@bp.get("/admin/chat/restrictions")
+@admin_required
+def chat_restrictions():
+    return ok(chat_moderation_service.restrictions(
+        request.args.get("keyword", "").strip(), *_paging()
+    ))
+
+
+@bp.post("/admin/chat/users/<int:user_id>/restrict")
+@admin_required
+def restrict_user(user_id: int):
+    data = json_body(AdminReasonIn)
+    operator, hint = _operator()
+    return ok(chat_moderation_service.set_restriction(
+        user_id, True, data.reason, operator, hint
+    ))
+
+
+@bp.delete("/admin/chat/users/<int:user_id>/restrict")
+@admin_required
+def unrestrict_user(user_id: int):
+    data = json_body(AdminReasonIn)
+    operator, hint = _operator()
+    return ok(chat_moderation_service.set_restriction(
+        user_id, False, data.reason, operator, hint
+    ))
+
+
+@bp.delete("/admin/chat/friendships/<int:friendship_id>")
+@admin_required
+def remove_friendship(friendship_id: int):
+    data = json_body(AdminReasonIn)
+    operator, hint = _operator()
+    return ok(chat_moderation_service.dissolve_friendship(
+        friendship_id, data.reason, operator, hint
+    ))
+
+
+@bp.get("/admin/audit-logs")
+@admin_required
+def audit_logs():
+    """处理记录：全部后台审核动作的时间线，可追溯操作人与密钥指纹。"""
+    page, size = _paging()
+    return ok(chat_moderation_service.audit_logs(
+        request.args.get("keyword", "").strip(), page, size,
+        action=request.args.get("action", ""),
+        range_key=request.args.get("range", ""),
+    ))
 
 
 @bp.delete("/admin/documents/<int:document_id>")
@@ -149,6 +287,12 @@ def remove_document(document_id: int):
 @admin_required
 def remove_course(course_id: int):
     return ok(admin_service.remove_course(course_id))
+
+
+@bp.delete("/admin/knowledge-points/<int:knowledge_point_id>")
+@admin_required
+def remove_knowledge_point(knowledge_point_id: int):
+    return ok(admin_service.remove_knowledge_point(knowledge_point_id))
 
 
 @bp.delete("/admin/users/<int:user_id>")

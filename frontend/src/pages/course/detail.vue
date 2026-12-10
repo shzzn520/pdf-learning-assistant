@@ -115,6 +115,9 @@ async function load(): Promise<void> {
   }
 }
 
+/** 首次 onShow 紧跟在 onLoad 之后，跳过以免重复请求；后续返回才刷新 */
+let firstShow = true
+
 onLoad((options: Record<string, string>) => {
   courseId.value = Number(options.id)
   if (!courseId.value) {
@@ -126,6 +129,13 @@ onLoad((options: Record<string, string>) => {
 
 onShow(() => {
   pageTick.value++
+  // onLoad 已经取过一次，首次 onShow 不重复请求；
+  // 之后的 onShow（从文档详情/练习页返回）要刷新，否则文档数与解析状态还是旧的
+  if (firstShow) {
+    firstShow = false
+    return
+  }
+  if (courseId.value) load()
 })
 
 onPullDownRefresh(async () => {

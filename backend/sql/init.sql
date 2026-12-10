@@ -9,7 +9,8 @@ USE `pdf_learning`;
 CREATE TABLE IF NOT EXISTS `users` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   `openid` VARCHAR(64) DEFAULT NULL COMMENT '微信 openid，测试登录为空',
-  `nickname` VARCHAR(100) NOT NULL DEFAULT '同学',
+  `nickname` VARCHAR(100) NOT NULL DEFAULT '同学' COMMENT '昵称，同时作为账号登录标识',
+  `password_hash` VARCHAR(255) DEFAULT NULL COMMENT '登录密码哈希（scrypt），绝不明文；历史测试账号回填统一初始密码',
   `avatar_url` VARCHAR(500) DEFAULT NULL,
   `points` INT NOT NULL DEFAULT 0 COMMENT '统一积分账本余额（与 point_ledgers 同事务更新）',
   `created_at` DATETIME NOT NULL,

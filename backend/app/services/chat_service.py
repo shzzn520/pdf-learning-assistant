@@ -18,6 +18,7 @@ from typing import List, Optional
 from ..errors import BizError, ErrorCode
 from ..extensions import db
 from ..models import ChatConversation, ChatMessage, Friendship, User, utcnow
+from .chat_moderation_service import assert_can_interact, hidden_message_ids
 
 # 单条消息最大长度，与前端输入框限制一致
 MAX_CONTENT_LENGTH = 500
@@ -111,13 +112,16 @@ def list_conversations(user_id: int) -> List[dict]:
         if peer is None:
             continue
 
-        # 该会话中「我未读」的消息数：接收方是我且 reader_id 未清空
-        unread = int(db.session.execute(
-            db.select(db.func.count(ChatMessage.id)).where(
-                ChatMessage.conversation_id == conv.id,
-                ChatMessage.reader_id == user_id,
-            )
-        ).scalar_one() or 0)
+        # 该会话中「我未读」的消息数：接收方是我且 reader_id 未清空，
+        # 同时排除已被后台隐藏的消息（否则角标有数字但点进去看不到内容）。
+        hidden = hidden_message_ids(conv.id)
+        unread_query = db.select(db.func.count(ChatMessage.id)).where(
+            ChatMessage.conversation_id == conv.id,
+            ChatMessage.reader_id == user_id,
+        )
+        if hidden:
+            unread_query = unread_query.where(ChatMessage.id.not_in(hidden))
+        unread = int(db.session.execute(unread_query).scalar_one() or 0)
 
         result.append({
             "conversation_id": conv.id,
@@ -142,6 +146,7 @@ def start_conversation(user_id: int, peer_id: int) -> dict:
         raise BizError(ErrorCode.FRIEND_NOT_FOUND, "用户不存在")
     if not _are_friends(user_id, peer_id):
         raise BizError(ErrorCode.NOT_FRIENDS, "只有已确认的好友才能聊天")
+    assert_can_interact(user_id, peer_id)
 
     conv = _ensure_conversation(user_id, peer_id)
     db.session.commit()
@@ -163,11 +168,14 @@ def list_messages(user_id: int, conversation_id: int, limit: int = 50) -> dict:
     if user_id not in (conv.user_id, conv.peer_id):
         raise BizError(ErrorCode.FORBIDDEN, "无权查看该会话")
 
+    # 被管理员隐藏的消息不进入用户侧历史，避免"后台隐藏了却还能看到"。
+    # flagged 仅后台标记，用户侧保持原样；物理删除的消息本就不存在。
+    hidden = hidden_message_ids(conversation_id)
+    query = db.select(ChatMessage).where(ChatMessage.conversation_id == conversation_id)
+    if hidden:
+        query = query.where(ChatMessage.id.not_in(hidden))
     rows = db.session.execute(
-        db.select(ChatMessage)
-        .where(ChatMessage.conversation_id == conversation_id)
-        .order_by(ChatMessage.id.desc())
-        .limit(max(1, min(int(limit), 200)))
+        query.order_by(ChatMessage.id.desc()).limit(max(1, min(int(limit), 200)))
     ).scalars().all()
 
     messages = [_message_view(m, mine=m.sender_id == user_id) for m in reversed(rows)]
@@ -202,6 +210,7 @@ def send_message(user_id: int, peer_id: int, content: str) -> dict:
         raise BizError(ErrorCode.VALIDATION, "不能给自己发消息")
     if not _are_friends(user_id, peer_id):
         raise BizError(ErrorCode.NOT_FRIENDS, "只有已确认的好友才能聊天")
+    assert_can_interact(user_id, peer_id, sending=True)
 
     peer = _find_peer(user_id, peer_id)
     if peer is None:
@@ -225,8 +234,10 @@ def send_message(user_id: int, peer_id: int, content: str) -> dict:
 
 def unread_total(user_id: int) -> int:
     """我的总未读消息数，用于个人中心展示红点。"""
-    return int(db.session.execute(
-        db.select(db.func.count(ChatMessage.id)).where(
-            ChatMessage.reader_id == user_id
-        )
-    ).scalar_one() or 0)
+    query = db.select(db.func.count(ChatMessage.id)).where(
+        ChatMessage.reader_id == user_id
+    )
+    hidden = hidden_message_ids()
+    if hidden:
+        query = query.where(ChatMessage.id.not_in(hidden))
+    return int(db.session.execute(query).scalar_one() or 0)

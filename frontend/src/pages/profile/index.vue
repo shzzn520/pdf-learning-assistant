@@ -1,15 +1,17 @@
 <!-- 个人中心（spec 3）：累计学习天数、连续打卡、收藏数量，以及课程/文档/错题入口。 -->
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
-import { onShow, onPullDownRefresh } from '@dcloudio/uni-app'
+import { onLoad, onShow, onPullDownRefresh } from '@dcloudio/uni-app'
 import { statsApi, notificationApi, socialApi } from '../../api'
 import { navigateWithSource } from '../../utils/nav'
+import { ensureLogin } from '../../utils/guard'
 import { useUserStore } from '../../stores/user'
 import type { StatsSummary, NotifyStatus } from '../../types/api'
 import CountUp from '../../components/animate/CountUp.vue'
 import FadeIn from '../../components/animate/FadeIn.vue'
 import ToggleSwitch from '../../components/animate/ToggleSwitch.vue'
 import PointsBadge from '../../components/animate/PointsBadge.vue'
+import StateBlock from '../../components/State/State.vue'
 
 /* 入场动效：纯本地偏好 */
 const motionOn = ref(uni.getStorageSync('pref_motion') !== false)
@@ -115,6 +117,8 @@ const stats = ref<StatsSummary>({
   recommendations: []
 })
 const loading = ref(true)
+/** 统计加载失败：失败时不再显示「已学习 0 天 · 连续打卡 0 天」这种像是数据丢了的文案 */
+const loadError = ref('')
 /** 待确认好友申请数：驱动「好友与排行榜」入口红点 */
 const friendRequestCount = ref(0)
 
@@ -124,15 +128,12 @@ const totalDocuments = computed(() =>
 )
 
 async function load() {
-  user.restore()
-  if (!user.isLogin) {
-    uni.reLaunch({ url: '/pages/login/index' })
-    return
-  }
+  if (!ensureLogin()) return
+  loadError.value = ''
   try {
     stats.value = await statsApi.summary()
   } catch (e) {
-    /* 已提示 */
+    loadError.value = '学习统计没能加载出来，可能是网络或服务暂时不可用'
   } finally {
     loading.value = false
   }
@@ -147,6 +148,11 @@ async function load() {
 
 /** 每次 onShow 递增，驱动入场动画重播（tabBar 页常驻内存，不重新挂载） */
 const pageTick = ref(0)
+
+onLoad(() => {
+  // tabBar 首屏同步挡一下未登录，避免先渲染空数据再跳登录
+  ensureLogin()
+})
 
 onShow(() => {
   pageTick.value++
@@ -235,7 +241,10 @@ function logout() {
           <view class="avatar-lg">{{ user.initial }}</view>
           <view class="flex-1 user-main">
             <view class="user-name">{{ user.nickname || '同学' }}</view>
-            <view class="user-sub">已学习 {{ stats.study_days }} 天 · 连续打卡 {{ stats.streak_days }} 天</view>
+            <view class="user-sub">
+              <template v-if="loadError">学习数据暂时没取到，点下方重试</template>
+              <template v-else>已学习 {{ stats.study_days }} 天 · 连续打卡 {{ stats.streak_days }} 天</template>
+            </view>
             <view class="user-points">
               <PointsBadge :value="stats.points" :delta="0" label="累计积分" />
             </view>
@@ -247,7 +256,16 @@ function logout() {
       </view>
     </FadeIn>
 
-    <FadeIn :trigger="pageTick" :delay="140">
+    <StateBlock
+      v-if="loadError"
+      state="error"
+      title="学习数据加载失败"
+      :desc="loadError"
+      action-text="重新加载"
+      @action="load()"
+    />
+
+    <FadeIn v-if="!loadError" :trigger="pageTick" :delay="140">
       <!-- 核心数据 -->
       <view class="grid-2">
         <view

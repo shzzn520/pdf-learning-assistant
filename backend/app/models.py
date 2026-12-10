@@ -27,13 +27,19 @@ class TimestampMixin:
 
 
 class User(TimestampMixin, db.Model):
-    """用户：openid 为微信唯一标识，测试登录时可为空。"""
+    """用户：openid 为微信唯一标识，测试登录时可为空。
+
+    账号密码登录：以 nickname 作为登录标识（历史账号无需迁移即可登录），
+    password_hash 用 werkzeug 的 scrypt 哈希存储，绝不明文。
+    """
 
     __tablename__ = "users"
 
     id = db.Column(BigIntPK, primary_key=True, autoincrement=True)
     openid = db.Column(db.String(64), unique=True, nullable=True, comment="微信 openid")
-    nickname = db.Column(db.String(100), nullable=False, default="同学")
+    nickname = db.Column(db.String(100), nullable=False, default="同学",
+                         comment="展示昵称，同时作为账号登录标识")
+    password_hash = db.Column(db.String(255), nullable=True, comment="登录密码哈希，绝不明文存储")
     avatar_url = db.Column(db.String(500), nullable=True)
     # 统一积分余额：打卡、复习完成、专注等行为的累计积分（流水见 point_ledgers）
     points = db.Column(db.Integer, nullable=False, default=0, index=True)
@@ -707,5 +713,66 @@ class ChatMessage(db.Model):
     sender_id = db.Column(BigIntPK, db.ForeignKey("users.id"), nullable=False, index=True)
     reader_id = db.Column(BigIntPK, db.ForeignKey("users.id"), nullable=True, index=True)
     content = db.Column(db.Text, nullable=False)
+    created_at = db.Column(db.DateTime, default=utcnow, nullable=False, index=True)
+
+
+class ChatModeration(TimestampMixin, db.Model):
+    """消息审核态（管理后台专用）。
+
+    无本表记录 = normal；flagged = 标记违规（用户侧仍可见，后台高亮）；
+    hidden = 隐藏（用户侧拉取历史时过滤，后台仍可查看与恢复）。
+    物理删除消息后保留本表记录用于追溯，因此 message_id 不建外键。
+    """
+
+    STATE_NORMAL = "normal"
+    STATE_FLAGGED = "flagged"
+    STATE_HIDDEN = "hidden"
+    STATE_DELETED = "deleted"
+
+    __tablename__ = "chat_moderations"
+
+    id = db.Column(BigIntPK, primary_key=True, autoincrement=True)
+    message_id = db.Column(BigIntPK, nullable=False, unique=True, index=True)
+    conversation_id = db.Column(BigIntPK, nullable=False, index=True)
+    state = db.Column(db.String(20), nullable=False, default=STATE_NORMAL, index=True)
+    reason = db.Column(db.String(200), nullable=False, default="")
+    operator = db.Column(db.String(64), nullable=False, default="管理员")
+    key_hint = db.Column(db.String(16), nullable=False, default="")
+
+
+class InteractionRestriction(TimestampMixin, db.Model):
+    """用户互动限制：active=1 时禁止该用户发起会话与发消息。
+
+    每次限制/解除都覆盖同一行的状态，操作流水另见 AdminAuditLog。
+    """
+
+    __tablename__ = "interaction_restrictions"
+
+    id = db.Column(BigIntPK, primary_key=True, autoincrement=True)
+    user_id = db.Column(BigIntPK, nullable=False, unique=True, index=True)
+    active = db.Column(db.Boolean, nullable=False, default=True, index=True)
+    reason = db.Column(db.String(200), nullable=False, default="")
+    operator = db.Column(db.String(64), nullable=False, default="管理员")
+    key_hint = db.Column(db.String(16), nullable=False, default="")
+
+
+class AdminAuditLog(db.Model):
+    """管理后台操作留痕：谁、何时、对什么对象、做了什么、前后快照。
+
+    不存储管理员密钥本身，只存 8 位 SHA-256 指纹，用于区分不同密钥来源。
+    """
+
+    __tablename__ = "admin_audit_logs"
+
+    id = db.Column(BigIntPK, primary_key=True, autoincrement=True)
+    action = db.Column(db.String(40), nullable=False, index=True)
+    target_type = db.Column(db.String(24), nullable=False, default="")
+    target_id = db.Column(BigIntPK, nullable=True, index=True)
+    # 所属会话：消息被物理删除后仍可按会话追溯处理记录
+    conversation_id = db.Column(BigIntPK, nullable=True, index=True)
+    target_label = db.Column(db.String(200), nullable=False, default="")
+    detail = db.Column(db.Text, nullable=False, default="{}")
+    operator = db.Column(db.String(64), nullable=False, default="管理员")
+    key_hint = db.Column(db.String(16), nullable=False, default="")
     created_at = db.Column(db.DateTime, default=utcnow, nullable=False, index=True)
 

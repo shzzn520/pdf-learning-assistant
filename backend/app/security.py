@@ -8,10 +8,23 @@ from functools import wraps
 
 import jwt
 from flask import current_app, request
+from werkzeug.security import check_password_hash, generate_password_hash
 
 from .errors import BizError, ErrorCode
 from .extensions import db
 from .models import User
+
+
+def hash_password(password: str) -> str:
+    """生成密码哈希（werkzeug 默认 scrypt，加盐），绝不明文存储。"""
+    return generate_password_hash(password)
+
+
+def verify_password(user: User, password: str) -> bool:
+    """校验密码：账号未设置密码（历史/微信账号）或无密码时返回 False。"""
+    if not user.password_hash or not password:
+        return False
+    return check_password_hash(user.password_hash, password)
 
 
 def create_token(user_id: int) -> str:

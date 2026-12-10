@@ -85,6 +85,8 @@ onLoad((options: Record<string, string>) => {
 .num { font-size: $fs-display; font-weight: 700; color: $success; }
 .row-item { display: flex; align-items: center; gap: $sp-2; padding: $sp-2 0; border-bottom: 1rpx solid $border-light; }
 .row-item:last-child { border-bottom: 0; }
+/* 主区可收缩，否则 ellipsis 的 nowrap 文本会把右侧正确率挤出屏幕 */
+.li-main { flex: 1; min-width: 0; }
 .name { font-size: $fs-small; color: $text-main; }
-.rate { font-size: $fs-body; font-weight: 600; color: $primary; }
+.rate { flex-shrink: 0; font-size: $fs-body; font-weight: 600; color: $primary; }
 </style>
