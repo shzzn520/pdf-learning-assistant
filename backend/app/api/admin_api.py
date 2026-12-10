@@ -92,7 +92,37 @@ def questions():
 @admin_required
 def answers():
     page, size = _paging()
-    return ok(admin_service.answers(request.args.get("keyword", "").strip(), page, size, _today()))
+    # correct=1/0 只看答对/答错；不传则全部
+    return ok(
+        admin_service.answers(
+            request.args.get("keyword", "").strip(),
+            page,
+            size,
+            _today(),
+            request.args.get("correct", ""),
+        )
+    )
+
+
+@bp.get("/admin/documents/<int:document_id>")
+@admin_required
+def document_detail(document_id: int):
+    return ok(admin_service.document_detail(document_id))
+
+
+@bp.get("/admin/questions/<int:question_id>")
+@admin_required
+def question_detail(question_id: int):
+    return ok(admin_service.question_detail(question_id))
+
+
+@bp.get("/admin/questions/<int:question_id>/answers")
+@admin_required
+def question_answers(question_id: int):
+    page, size = _paging()
+    return ok(
+        admin_service.question_answers(question_id, page, size, request.args.get("correct", ""))
+    )
 
 
 @bp.get("/admin/checkins")

@@ -14,6 +14,7 @@ from datetime import timedelta
 from flask import current_app
 
 from ..clock import local_day_bounds, local_today
+from ..errors import BizError, ErrorCode
 from ..extensions import db
 from ..models import (
     AnswerRecord,
@@ -42,6 +43,29 @@ from ..models import (
 
 def _iso(value):
     return value.isoformat() if value else None
+
+
+def _bool_arg(value: str) -> str:
+    """把 correct 查询参数归一化为 '1' / '0' / ''（空表示不过滤）。
+
+    同时兼容 true/false 写法，避免前端传参风格不一致导致静默失效。
+    """
+    text = (value or "").strip().lower()
+    if text in ("1", "true", "yes"):
+        return "1"
+    if text in ("0", "false", "no"):
+        return "0"
+    return ""
+
+
+def _preview_url(document_id: int) -> str:
+    """延迟导入文档服务，避免模块循环引用；失败时返回空串不影响详情主体。"""
+    from . import document_service
+
+    try:
+        return document_service.preview_url(document_id)
+    except Exception:  # noqa: BLE001 - 预览地址属于增强信息，异常不应拖垮详情
+        return ""
 
 
 def overview() -> dict:
@@ -273,8 +297,8 @@ def questions(keyword: str = "", page: int = 1, size: int = 20) -> dict:
     return {"items": items, "total": total, "page": page, "size": size}
 
 
-def answers(keyword: str = "", page: int = 1, size: int = 20, today: bool = False) -> dict:
-    """全站答题记录：谁、什么题型、对错、所属知识点；today 只看今日。"""
+def answers(keyword: str = "", page: int = 1, size: int = 20, today: bool = False, correct: str = "") -> dict:
+    """全站答题记录：谁、什么题型、对错、所属知识点；today 只看今日，correct 筛选对/错。"""
     from sqlalchemy import func, or_
 
     query = (
@@ -295,6 +319,12 @@ def answers(keyword: str = "", page: int = 1, size: int = 20, today: bool = Fals
     if today:
         start, end = local_day_bounds(local_today())
         query = query.filter(AnswerRecord.answered_at >= start, AnswerRecord.answered_at < end)
+    # 正确/错误筛选：'1' 只看答对，'0' 只看答错，空串不过滤
+    flag = _bool_arg(correct)
+    if flag == "1":
+        query = query.filter(AnswerRecord.is_correct.is_(True))
+    elif flag == "0":
+        query = query.filter(AnswerRecord.is_correct.is_(False))
     total = query.count()
     rows = query.order_by(AnswerRecord.id.desc()).offset((page - 1) * size).limit(size).all()
     items = []
@@ -304,13 +334,171 @@ def answers(keyword: str = "", page: int = 1, size: int = 20, today: bool = Fals
             "id": record.id,
             "user_id": record.user_id,
             "nickname": nickname,
+            "question_id": record.question_id,
             "question_type": qtype,
             "question_text": text[:80] + ("…" if len(text) > 80 else ""),
             "knowledge_point": kp_title,
+            "user_answer": record.user_answer,
             "is_correct": bool(record.is_correct),
             "answered_at": _iso(record.answered_at),
         })
     return {"items": items, "total": total, "page": page, "size": size}
+
+
+def document_detail(document_id: int) -> dict:
+    """单个文档详情：基础信息 + 知识点列表（含各点题量）+ 题量/答题量汇总。"""
+    from sqlalchemy import func
+
+    row = (
+        db.session.query(Document, Course, User)
+        .join(Course, Document.course_id == Course.id)
+        .join(User, Course.user_id == User.id)
+        .filter(Document.id == document_id)
+        .first()
+    )
+    if not row:
+        raise BizError(ErrorCode.DOCUMENT_NOT_FOUND, "文档不存在", 404)
+    doc, course, owner = row
+
+    kps = (
+        db.session.query(KnowledgePoint)
+        .filter(KnowledgePoint.document_id == document_id)
+        .order_by(KnowledgePoint.page_start.asc(), KnowledgePoint.id.asc())
+        .all()
+    )
+    kp_ids = [kp.id for kp in kps]
+    question_counts = {}
+    answer_counts = {}
+    if kp_ids:
+        question_counts = dict(
+            db.session.query(Question.knowledge_point_id, func.count(Question.id))
+            .filter(Question.knowledge_point_id.in_(kp_ids))
+            .group_by(Question.knowledge_point_id)
+            .all()
+        )
+        answer_counts = dict(
+            db.session.query(Question.knowledge_point_id, func.count(AnswerRecord.id))
+            .join(AnswerRecord, AnswerRecord.question_id == Question.id)
+            .filter(Question.knowledge_point_id.in_(kp_ids))
+            .group_by(Question.knowledge_point_id)
+            .all()
+        )
+
+    return {
+        "id": doc.id,
+        "filename": doc.filename,
+        "course_id": course.id,
+        "course_name": course.name,
+        "owner": owner.nickname,
+        "owner_id": owner.id,
+        "status": doc.status,
+        "file_format": doc.file_format,
+        "file_size": doc.file_size,
+        "page_count": doc.page_count,
+        "summary": doc.summary,
+        "error_message": doc.error_message,
+        "deleted": bool(doc.deleted_at),
+        "created_at": _iso(doc.created_at),
+        # 图片类文档下发短时签名的原图地址，后台可直接预览（其它格式为空）
+        "preview_url": (
+            _preview_url(doc.id)
+            if doc.file_format == "image" and not doc.deleted_at
+            else ""
+        ),
+        "knowledge_points": [
+            {
+                "id": kp.id,
+                "title": kp.title,
+                "page_start": kp.page_start,
+                "page_end": kp.page_end,
+                "questions": int(question_counts.get(kp.id, 0)),
+                "answers": int(answer_counts.get(kp.id, 0)),
+            }
+            for kp in kps
+        ],
+        "question_total": sum(question_counts.values()),
+        "answer_total": sum(answer_counts.values()),
+    }
+
+
+def question_detail(question_id: int) -> dict:
+    """单题详情：完整题干/选项/答案/解析 + 所属知识点文档课程 + 作答统计。"""
+    from sqlalchemy import case, func
+
+    row = (
+        db.session.query(Question, KnowledgePoint, Document, Course, User)
+        .join(KnowledgePoint, Question.knowledge_point_id == KnowledgePoint.id)
+        .join(Document, KnowledgePoint.document_id == Document.id)
+        .join(Course, Document.course_id == Course.id)
+        .join(User, Course.user_id == User.id)
+        .filter(Question.id == question_id)
+        .first()
+    )
+    if not row:
+        raise BizError(ErrorCode.QUESTION_NOT_FOUND, "题目不存在", 404)
+    question, kp, doc, course, owner = row
+
+    stats = db.session.query(
+        func.count(AnswerRecord.id),
+        func.coalesce(func.sum(case((AnswerRecord.is_correct.is_(True), 1), else_=0)), 0),
+        func.count(func.distinct(AnswerRecord.user_id)),
+    ).filter(AnswerRecord.question_id == question_id).first()
+    total, correct_count, user_count = (int(stats[0] or 0), int(stats[1] or 0), int(stats[2] or 0))
+
+    return {
+        "id": question.id,
+        "question_type": question.question_type,
+        "difficulty": question.difficulty,
+        "question_text": question.question_text,
+        "options": question.options or [],
+        "answer_text": question.answer_text,
+        "explanation": question.explanation,
+        "source_type": question.source_type,
+        "knowledge_point": {"id": kp.id, "title": kp.title, "page_start": kp.page_start, "page_end": kp.page_end},
+        "document": {"id": doc.id, "filename": doc.filename},
+        "course": {"id": course.id, "name": course.name},
+        "owner": owner.nickname,
+        "stats": {
+            "answers": total,
+            "correct": correct_count,
+            "wrong": total - correct_count,
+            "accuracy": round(correct_count / total, 4) if total else 0.0,
+            "users": user_count,
+        },
+    }
+
+
+def question_answers(question_id: int, page: int = 1, size: int = 20, correct: str = "") -> dict:
+    """某题的答题记录：支持 correct=1/0 只看答对/答错，用于后台核对作答情况。"""
+    exists = db.session.get(Question, question_id)
+    if not exists:
+        raise BizError(ErrorCode.QUESTION_NOT_FOUND, "题目不存在", 404)
+
+    query = (
+        db.session.query(AnswerRecord, User.nickname)
+        .join(User, AnswerRecord.user_id == User.id)
+        .filter(AnswerRecord.question_id == question_id)
+    )
+    flag = _bool_arg(correct)
+    if flag == "1":
+        query = query.filter(AnswerRecord.is_correct.is_(True))
+    elif flag == "0":
+        query = query.filter(AnswerRecord.is_correct.is_(False))
+    total = query.count()
+    rows = query.order_by(AnswerRecord.id.desc()).offset((page - 1) * size).limit(size).all()
+
+    items = [
+        {
+            "id": record.id,
+            "user_id": record.user_id,
+            "nickname": nickname,
+            "user_answer": record.user_answer,
+            "is_correct": bool(record.is_correct),
+            "answered_at": _iso(record.answered_at),
+        }
+        for record, nickname in rows
+    ]
+    return {"items": items, "total": total, "page": page, "size": size, "correct": flag}
 
 
 def checkins(keyword: str = "", page: int = 1, size: int = 20, today: bool = False) -> dict:

@@ -6,6 +6,7 @@
 <script setup lang="ts">
 import { ref, computed, nextTick } from 'vue'
 import { adminApi } from '../../api'
+import { setAdminKey, clearAdminKey } from '../../utils/adminSession'
 import { typeText, difficultyText, fromNow } from '../../utils/format'
 import type {
   AdminOverview,
@@ -59,6 +60,9 @@ const tabs: Array<{ key: TabKey; label: string }> = [
 /** 今日过滤：由「今日」指标卡下钻时打开，可手动清除。 */
 const todayOnly = ref(false)
 
+/** 答题记录的对错筛选：'' 全部 / '1' 正确 / '0' 错误。 */
+const answerFilter = ref<'' | '1' | '0'>('')
+
 const overview = ref<AdminOverview | null>(null)
 const users = ref<AdminPage<AdminUser>>({ items: [], total: 0, page: 1, size: 20 })
 const courses = ref<AdminPage<AdminCourse>>({ items: [], total: 0, page: 1, size: 20 })
@@ -71,6 +75,8 @@ const friendships = ref<AdminPage<AdminFriendship>>({ items: [], total: 0, page:
 
 const keyword = ref('')
 const loading = ref(false)
+/** 明细列表单独加载态：翻页/搜索/切换 Tab 时给按钮与提示行反馈，避免看起来「点了没反应」 */
+const listLoading = ref(false)
 
 const pageMap = computed(() => ({
   users: users.value,
@@ -124,6 +130,8 @@ async function verify(): Promise<void> {
     await adminApi.overview(value)
     key.value = value
     authed.value = true
+    // 同步到内存会话，供文档/题目详情页复用，避免密钥出现在 URL 上
+    setAdminKey(value)
     await loadAll()
   } catch (e) {
     /* 请求层已提示：管理员密钥无效 */
@@ -138,6 +146,7 @@ function logout(): void {
   keyInput.value = ''
   authed.value = false
   overview.value = null
+  clearAdminKey()
 }
 
 async function loadAll(): Promise<void> {
@@ -156,17 +165,20 @@ async function loadAll(): Promise<void> {
 /** 按 Tab 加载对应明细；今日过滤只对用户/答题/打卡生效。 */
 async function loadList(kind: TabKey): Promise<void> {
   const today = todayOnly.value
+  listLoading.value = true
   try {
     if (kind === 'users') users.value = await adminApi.users(key.value, keyword.value, users.value.page, today)
     else if (kind === 'courses') courses.value = await adminApi.courses(key.value, keyword.value, courses.value.page)
     else if (kind === 'documents') documents.value = await adminApi.documents(key.value, keyword.value, documents.value.page)
     else if (kind === 'knowledge') knowledge.value = await adminApi.knowledgePoints(key.value, keyword.value, knowledge.value.page)
     else if (kind === 'questions') questions.value = await adminApi.questions(key.value, keyword.value, questions.value.page)
-    else if (kind === 'answers') answers.value = await adminApi.answers(key.value, keyword.value, answers.value.page, today)
+    else if (kind === 'answers') answers.value = await adminApi.answers(key.value, keyword.value, answers.value.page, today, answerFilter.value)
     else if (kind === 'checkins') checkins.value = await adminApi.checkins(key.value, keyword.value, checkins.value.page, today)
     else friendships.value = await adminApi.friendships(key.value, keyword.value, friendships.value.page)
   } catch (e) {
     /* 请求层已提示 */
+  } finally {
+    listLoading.value = false
   }
 }
 
@@ -199,9 +211,28 @@ function switchTab(next: TabKey): void {
   if (tab.value === next) return
   tab.value = next
   todayOnly.value = false
+  answerFilter.value = ''
   keyword.value = ''
   pageMap.value[next].page = 1
   reloadCurrent()
+}
+
+/** 答题记录对错筛选：切到「全部 / 正确 / 错误」并回到第 1 页重新拉取。 */
+function setAnswerFilter(next: '' | '1' | '0'): void {
+  if (answerFilter.value === next) return
+  answerFilter.value = next
+  answers.value.page = 1
+  void loadList('answers')
+}
+
+/** 进入文档详情（管理界面内子页，无用户侧跳转）。 */
+function openDocument(id: number): void {
+  uni.navigateTo({ url: `/pages/admin/document?id=${id}` })
+}
+
+/** 进入题目详情：完整题干 + 该题作答记录（可筛正确/错误）。 */
+function openQuestion(id: number): void {
+  uni.navigateTo({ url: `/pages/admin/question?id=${id}` })
 }
 
 /** 明细区定位滚动：点击概览卡后把列表带到视口内。 */
@@ -236,14 +267,24 @@ function clearToday(): void {
 }
 
 function prevPage(): void {
-  if (!hasPrev.value) return
+  if (!hasPrev.value || listLoading.value) return
   currentPage.value.page -= 1
   reloadCurrent()
 }
 function nextPage(): void {
-  if (!hasNext.value) return
+  if (!hasNext.value || listLoading.value) return
   currentPage.value.page += 1
   reloadCurrent()
+}
+
+/** 删除成功后的统一刷新：
+ * 1) 当前明细页码回 1 —— 删除可能让总页数变小，避免停留在越界的空页；
+ * 2) 概览必须刷新；当前 Tab 若不在 loadAll 覆盖范围内（users/courses/documents 之外），
+ *    需单独重拉，保证统计数字与列表一致。 */
+async function afterDelete(): Promise<void> {
+  pageMap.value[tab.value].page = 1
+  const coveredByLoadAll = tab.value === 'users' || tab.value === 'courses' || tab.value === 'documents'
+  await Promise.all([loadAll(), coveredByLoadAll ? Promise.resolve() : loadList(tab.value)])
 }
 
 function confirmDelete(kind: 'user' | 'course' | 'document', id: number, name: string): void {
@@ -261,7 +302,7 @@ function confirmDelete(kind: 'user' | 'course' | 'document', id: number, name: s
         else if (kind === 'course') await adminApi.removeCourse(key.value, id)
         else await adminApi.removeDocument(key.value, id)
         uni.showToast({ title: '已删除', icon: 'success' })
-        await loadAll()
+        await afterDelete()
       } catch (e) {
         /* 请求层已提示 */
       }
@@ -359,7 +400,7 @@ function confirmDelete(kind: 'user' | 'course' | 'document', id: number, name: s
           <text v-if="keyword" class="btn btn-sm btn-ghost" @tap="clearSearch">清除</text>
         </view>
 
-        <view v-if="loading" class="t-caption t-muted">正在加载…</view>
+        <view v-if="loading || listLoading" class="t-caption t-muted">正在加载…</view>
         <view v-else class="t-caption t-muted">
           共 {{ currentPage.total }} 条 · 第 {{ currentPage.page }}/{{ totalPages }} 页
           <text v-if="todayOnly" class="muted-extra">（仅今日）</text>
@@ -393,12 +434,12 @@ function confirmDelete(kind: 'user' | 'course' | 'document', id: number, name: s
           </view>
         </view>
 
-        <!-- 文档列表 -->
+        <!-- 文档列表：整行可点进入详情 -->
         <view v-if="tab === 'documents'" class="list">
           <view v-if="!documents.items.length" class="empty">暂无文档</view>
           <view v-for="d in documents.items" :key="d.id" class="row-item">
-            <view class="li-main">
-              <view class="name ellipsis">#{{ d.id }} {{ d.filename }}</view>
+            <view class="li-main is-link" @tap="openDocument(d.id)">
+              <view class="name ellipsis">#{{ d.id }} {{ d.filename }} <text class="chev">›</text></view>
               <view class="t-caption t-muted">{{ d.owner }} / {{ d.course_name }} · {{ d.status }}</view>
             </view>
             <text class="section-action danger" @tap="confirmDelete('document', d.id, d.filename)">删除</text>
@@ -418,12 +459,12 @@ function confirmDelete(kind: 'user' | 'course' | 'document', id: number, name: s
           </view>
         </view>
 
-        <!-- 题目列表 -->
+        <!-- 题目列表：整行可点进入详情 -->
         <view v-if="tab === 'questions'" class="list">
           <view v-if="!questions.items.length" class="empty">暂无题目</view>
           <view v-for="q in questions.items" :key="q.id" class="row-item">
-            <view class="li-main">
-              <view class="name ellipsis">#{{ q.id }} {{ q.question_text }}</view>
+            <view class="li-main is-link" @tap="openQuestion(q.id)">
+              <view class="name ellipsis">#{{ q.id }} {{ q.question_text }} <text class="chev">›</text></view>
               <view class="t-caption t-muted ellipsis">
                 {{ typeText(q.question_type) }} · {{ difficultyText(q.difficulty) }} · {{ q.source_type }}
               </view>
@@ -432,14 +473,32 @@ function confirmDelete(kind: 'user' | 'course' | 'document', id: number, name: s
           </view>
         </view>
 
-        <!-- 答题记录 -->
+        <!-- 答题记录：可按正确/错误筛选，行可点进入题目详情 -->
         <view v-if="tab === 'answers'" class="list">
+          <view class="filter-row">
+            <text
+              class="filter-chip"
+              :class="{ active: answerFilter === '' }"
+              @tap="setAnswerFilter('')"
+            >全部 {{ answers.total }}</text>
+            <text
+              class="filter-chip is-ok"
+              :class="{ active: answerFilter === '1' }"
+              @tap="setAnswerFilter('1')"
+            >正确</text>
+            <text
+              class="filter-chip is-bad"
+              :class="{ active: answerFilter === '0' }"
+              @tap="setAnswerFilter('0')"
+            >错误</text>
+          </view>
           <view v-if="!answers.items.length" class="empty">暂无答题记录</view>
           <view v-for="a in answers.items" :key="a.id" class="row-item">
-            <view class="li-main">
+            <view class="li-main is-link" @tap="openQuestion(a.question_id)">
               <view class="name ellipsis">
                 #{{ a.id }} {{ a.nickname }}
                 <text class="tag" :class="a.is_correct ? 'tag-ok' : 'tag-bad'">{{ a.is_correct ? '正确' : '错误' }}</text>
+                <text class="chev">›</text>
               </view>
               <view class="t-caption t-muted ellipsis">{{ a.question_text }}</view>
               <view class="t-caption t-muted ellipsis">
@@ -472,8 +531,8 @@ function confirmDelete(kind: 'user' | 'course' | 'document', id: number, name: s
         </view>
 
         <view class="pager row between">
-          <text class="btn btn-sm btn-ghost" :class="{ disabled: !hasPrev }" @tap="prevPage">‹ 上一页</text>
-          <text class="btn btn-sm btn-ghost" :class="{ disabled: !hasNext }" @tap="nextPage">下一页 ›</text>
+          <text class="btn btn-sm btn-ghost" :class="{ disabled: !hasPrev || listLoading }" @tap="prevPage">‹ 上一页</text>
+          <text class="btn btn-sm btn-ghost" :class="{ disabled: !hasNext || listLoading }" @tap="nextPage">下一页 ›</text>
         </view>
       </view>
     </template>
@@ -546,6 +605,26 @@ function confirmDelete(kind: 'user' | 'course' | 'document', id: number, name: s
 .tag { margin-left: 8rpx; padding: 2rpx 10rpx; border-radius: $radius-pill; background: $primary-lighter; color: $primary; font-size: $fs-caption; }
 .tag-ok { background: $success-light; color: $success; }
 .tag-bad { background: $danger-light; color: $danger; }
+
+/* 可点击的列表行：整块区域响应，右侧箭头提示可进入详情 */
+.li-main.is-link { cursor: pointer; transition: opacity $dur-fast $ease-out; }
+.li-main.is-link:active { opacity: 0.6; }
+.chev { margin-left: 6rpx; color: $text-muted; font-size: $fs-small; }
+
+/* 答题记录对错筛选条 */
+.filter-row { display: flex; align-items: center; gap: $sp-2; margin: $sp-2 0; }
+.filter-chip {
+  padding: 6rpx 20rpx;
+  border-radius: $radius-pill;
+  border: 1rpx solid $border;
+  background: $bg-card;
+  color: $text-muted;
+  font-size: $fs-caption;
+  cursor: pointer;
+}
+.filter-chip.active { border-color: $primary; background: $primary-lighter; color: $primary; }
+.filter-chip.is-ok.active { border-color: $success; background: $success-light; color: $success; }
+.filter-chip.is-bad.active { border-color: $danger; background: $danger-light; color: $danger; }
 .danger { color: $danger; }
 
 .pager { margin-top: $sp-3; padding-top: $sp-3; border-top: 1rpx solid $border-light; }

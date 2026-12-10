@@ -213,3 +213,99 @@ def test_remove_user_cascades_all(client):
         assert db.session.get(Course, ids["c1"]) is None
         assert db.session.get(Course, ids["c2"]) is not None
         assert db.session.query(Document).count() == 1
+
+
+def test_document_detail(client):
+    """文档详情：基础信息、知识点列表与题量/答题量汇总。"""
+    ids = _seed_details(client)
+    res = client.get(f"/api/v1/admin/documents/{ids['d1']}", headers=KEY).get_json()
+    assert res["code"] == 0
+    doc = res["data"]
+    assert doc["filename"] == "a.pdf"
+    assert doc["course_name"] == "甲的课程"
+    assert doc["owner"] == "甲同学"
+    assert doc["question_total"] == 1
+    assert doc["answer_total"] == 2
+    assert doc["knowledge_points"][0]["title"] == "光合作用"
+    assert doc["knowledge_points"][0]["questions"] == 1
+
+
+def test_question_detail(client):
+    """题目详情：完整题干/选项 + 知识点/文档/课程归属 + 作答统计。"""
+    ids = _seed_details(client)
+    res = client.get(f"/api/v1/admin/questions/{ids['q']}", headers=KEY).get_json()
+    assert res["code"] == 0
+    q = res["data"]
+    assert q["question_text"] == "光合作用的场所是？"
+    assert q["options"] == ["叶绿体", "线粒体"]
+    assert q["knowledge_point"]["title"] == "光合作用"
+    assert q["document"]["filename"] == "a.pdf"
+    assert q["stats"]["answers"] == 2
+    assert q["stats"]["correct"] == 1
+    assert q["stats"]["wrong"] == 1
+    assert q["stats"]["accuracy"] == 0.5
+
+
+def test_question_answers_filter_by_correct(client):
+    """某题答题记录：correct=1/0 分别只看正确与错误。"""
+    ids = _seed_details(client)
+    path = f"/api/v1/admin/questions/{ids['q']}/answers"
+
+    all_rows = client.get(path, headers=KEY).get_json()["data"]
+    assert all_rows["total"] == 2
+
+    right = client.get(f"{path}?correct=1", headers=KEY).get_json()["data"]
+    assert right["total"] == 1
+    assert right["items"][0]["is_correct"] is True
+    assert right["correct"] == "1"
+
+    wrong = client.get(f"{path}?correct=0", headers=KEY).get_json()["data"]
+    assert wrong["total"] == 1
+    assert wrong["items"][0]["is_correct"] is False
+    assert wrong["items"][0]["user_answer"] == "B"
+
+
+def test_answers_list_filter_by_correct(client):
+    """全站答题记录同样支持 correct 筛选。"""
+    _seed_details(client)
+    right = client.get("/api/v1/admin/answers?correct=1", headers=KEY).get_json()["data"]
+    assert right["total"] == 1 and right["items"][0]["is_correct"] is True
+    wrong = client.get("/api/v1/admin/answers?correct=0", headers=KEY).get_json()["data"]
+    assert wrong["total"] == 1 and wrong["items"][0]["is_correct"] is False
+
+
+def test_detail_endpoints_require_key_and_handle_missing(client):
+    ids = _seed_details(client)
+    assert client.get(f"/api/v1/admin/documents/{ids['d1']}").status_code == 403
+    assert client.get(f"/api/v1/admin/questions/{ids['q']}").status_code == 403
+
+    missing_doc = client.get("/api/v1/admin/documents/99999", headers=KEY)
+    assert missing_doc.status_code == 404
+    assert missing_doc.get_json()["code"] == 1002
+
+    missing_q = client.get("/api/v1/admin/questions/99999", headers=KEY)
+    assert missing_q.status_code == 404
+    assert missing_q.get_json()["code"] == 1004
+
+    missing_answers = client.get("/api/v1/admin/questions/99999/answers", headers=KEY)
+    assert missing_answers.status_code == 404
+
+
+def test_document_detail_preview_url_only_for_image(client):
+    """文档详情：图片类文档下发签名预览地址，非图片为空串。"""
+    ids = _seed_details(client)
+    with client.application.app_context():
+        img = Document(
+            course_id=ids["c1"], filename="shot.png", file_path="shot.png",
+            file_size=123, file_format="image", status="parsed",
+        )
+        db.session.add(img)
+        db.session.commit()
+        img_id = img.id
+
+    image_doc = client.get(f"/api/v1/admin/documents/{img_id}", headers=KEY).get_json()["data"]
+    assert image_doc["preview_url"].startswith(f"/api/v1/documents/{img_id}/raw?exp=")
+    assert "sig=" in image_doc["preview_url"]
+
+    pdf_doc = client.get(f"/api/v1/admin/documents/{ids['d1']}", headers=KEY).get_json()["data"]
+    assert pdf_doc["preview_url"] == ""
