@@ -187,7 +187,8 @@ onLoad((options: Record<string, string>) => {
           </view>
         </view>
 
-        <view class="pager row between">
+        <!-- 仅一页时隐藏分页条：禁用态按钮看起来像「点不动」，直接不展示 -->
+        <view v-if="totalPages > 1" class="pager row between">
           <text class="btn btn-sm btn-ghost" :class="{ disabled: !hasPrev }" @tap="prevPage">‹ 上一页</text>
           <text class="btn btn-sm btn-ghost" :class="{ disabled: !hasNext }" @tap="nextPage">下一页 ›</text>
         </view>
