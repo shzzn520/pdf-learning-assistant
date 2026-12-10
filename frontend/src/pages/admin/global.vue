@@ -305,6 +305,9 @@ const statusFilter = ref('')
 const userIdFilter = ref('')
 const convIdFilter = ref('')
 
+/** 答题记录的对错筛选：'' 全部 / '1' 正确 / '0' 错误。 */
+const answerFilter = ref<'' | '1' | '0'>('')
+
 const overview = ref<AdminOverview | null>(null)
 const overviewLoading = ref(false)
 const overviewError = ref('')
@@ -1690,3 +1693,4 @@ onShow(() => {
     />
   </admin-shell>
 </template>
+

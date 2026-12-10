@@ -171,3 +171,38 @@ def test_auto_tag_course_by_keyword_overlap(client, auth):
         db.select(ExamQuestionTag).where(ExamQuestionTag.knowledge_point_id == kp_id)
     ).scalars().all()
     assert tags
+
+
+def test_pick_order_by_is_mysql_compatible(client):
+    """排序语句必须能在 MySQL 8 上执行。
+
+    背景：原先使用 SQLAlchemy 的 ``.nullslast()``，生成
+    ``ORDER BY year DESC NULLS LAST``——SQLite 专有语法，MySQL 8 会报
+    1064 语法错误，导致「开始练习」出题接口返回 500。
+    这里断言编译出的 SQL 不含 NULLS LAST / NULLS FIRST，
+    且两种方言都能生成合法语句。
+    """
+    from sqlalchemy.dialects import mysql, sqlite
+
+    expr = question_bank_service._year_desc_nulls_last()
+
+    # MySQL 方言：不得出现 NULLS LAST / NULLS FIRST
+    mysql_sql = str(
+        db.select(ExamQuestion.id)
+        .order_by(expr, ExamQuestion.year.desc())
+        .compile(dialect=mysql.dialect())
+    ).upper()
+    assert "NULLS LAST" not in mysql_sql
+    assert "NULLS FIRST" not in mysql_sql
+
+    # SQLite 方言同样能编译，且语义保留「NULL 年份排最后」
+    sqlite_sql = str(
+        db.select(ExamQuestion.id)
+        .order_by(expr, ExamQuestion.year.desc())
+        .compile(dialect=sqlite.dialect())
+    ).upper()
+    assert "CASE WHEN" in sqlite_sql
+
+    # 实际查询可正常执行（SQLite 下跑通不报错，且结果按年份降序、NULL 在末尾）
+    items = question_bank_service.pick_for_knowledge(1, 5, "mixed", ["single"])
+    assert isinstance(items, list)

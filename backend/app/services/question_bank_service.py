@@ -17,7 +17,7 @@ import hashlib
 import re
 from typing import Dict, Iterable, List, Optional, Sequence
 
-from sqlalchemy import func
+from sqlalchemy import case, func
 
 from ..extensions import db
 from ..models import Document, ExamQuestion, ExamQuestionTag, KnowledgePoint, Question
@@ -134,6 +134,18 @@ def _difficulty_clause(difficulty: str):
     return ExamQuestion.difficulty == difficulty
 
 
+def _year_desc_nulls_last():
+    """构造「年份降序，NULL 年份排最后」的跨库排序表达式。
+
+    背景：原先使用 SQLAlchemy 的 ``.nullslast()``，它会生成
+    ``ORDER BY year DESC NULLS LAST``——这是 **SQLite 专有语法**，
+    MySQL 8 不支持，会直接报 1064 语法错误导致出题接口 500。
+    这里改用标准的 ``CASE WHEN year IS NULL THEN 1 ELSE 0 END ASC``，
+    SQLite 与 MySQL 都能生成合法 SQL 且语义完全一致。
+    """
+    return case((ExamQuestion.year.is_(None), 1), else_=0).asc()
+
+
 def pick_for_knowledge(
     knowledge_point_id: int,
     count: int,
@@ -153,7 +165,8 @@ def pick_for_knowledge(
         )
         .order_by(
             ExamQuestion.verified.desc(),
-            ExamQuestion.year.desc().nullslast(),
+            _year_desc_nulls_last(),
+            ExamQuestion.year.desc(),
             ExamQuestion.id.asc(),
         )
         .limit(count)
@@ -177,7 +190,8 @@ def pick_for_knowledge(
             )
             .order_by(
                 ExamQuestion.verified.desc(),
-                ExamQuestion.year.desc().nullslast(),
+                _year_desc_nulls_last(),
+                ExamQuestion.year.desc(),
                 ExamQuestion.id.asc(),
             )
             .limit(count)
