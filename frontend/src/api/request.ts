@@ -3,9 +3,13 @@
  * 页面只拿到 data，失败拿到带 message 的 Error，不再各自判断 code。
  */
 import { BASE_URL, ERR } from './config'
+import { currentPath, LOGIN_PAGE } from '../utils/nav'
 
 /** 登录态存储键，与 stores/user.ts 共用同一份约定。 */
 const TOKEN_KEY = 'token'
+
+/** 跳登录页的进行中标记：并发 401 时只跳一次 */
+let redirecting = false
 
 type Method = 'GET' | 'POST' | 'PUT' | 'DELETE'
 
@@ -15,6 +19,8 @@ interface RequestOptions {
   header?: Record<string, string>
   /** true 时不弹业务错误提示，由页面自行展示（如上传失败原因） */
   silent?: boolean
+  /** 单次请求超时（毫秒）。AI 出题等慢接口由调用方放宽，默认 20s */
+  timeout?: number
 }
 
 interface ApiEnvelope<T> {
@@ -65,10 +71,15 @@ function redirectToLogin(): void {
   } catch (e) {
     /* 缓存异常不阻断跳转 */
   }
-  const pages = getCurrentPages()
-  const current = pages.length ? pages[pages.length - 1].route : ''
-  if (current === 'pages/login/index') return
-  uni.reLaunch({ url: '/pages/login/index' })
+  // 并发请求同时 401 时只跳一次，否则会连续 reLaunch 把登录页刷掉
+  if (redirecting) return
+  const path = currentPath()
+  if (path.indexOf(LOGIN_PAGE) === 0) return
+  redirecting = true
+  // 带上当前页地址：登录成功后回到用户本来在的那一页，而不是一律回首页
+  const suffix = path ? `?redirect=${encodeURIComponent(path)}` : ''
+  uni.reLaunch({ url: `${LOGIN_PAGE}${suffix}` })
+  setTimeout(() => { redirecting = false }, 1000)
 }
 
 /**
@@ -77,7 +88,7 @@ function redirectToLogin(): void {
  * @returns 后端 data 字段
  */
 export function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { method = 'GET', data, header = {}, silent = false } = options
+  const { method = 'GET', data, header = {}, silent = false, timeout = 20000 } = options
   const headers: Record<string, string> = { 'Content-Type': 'application/json', ...header }
   const token = getToken()
   if (token) headers.Authorization = `Bearer ${token}`
@@ -88,7 +99,7 @@ export function request<T>(path: string, options: RequestOptions = {}): Promise<
       method,
       data: data as never,
       header: headers,
-      timeout: 20000,
+      timeout,
       success: (res) => {
         const body = (res.data || {}) as ApiEnvelope<T>
         if (res.statusCode >= 200 && res.statusCode < 300 && body.code === ERR.OK) {
@@ -107,7 +118,10 @@ export function request<T>(path: string, options: RequestOptions = {}): Promise<
       },
       fail: (err) => {
         const raw = (err && err.errMsg) || ''
-        const message = raw.indexOf('timeout') >= 0 ? '请求超时，请检查网络' : '网络异常，请稍后重试'
+        const isTimeout = raw.indexOf('timeout') >= 0
+        const message = isTimeout
+          ? (timeout > 60000 ? '生成超时，请减少题量后重试' : '请求超时，请检查网络')
+          : '网络异常，请稍后重试'
         if (!silent) toast(message)
         reject(new ApiError(message))
       }

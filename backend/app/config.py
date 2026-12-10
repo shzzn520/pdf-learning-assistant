@@ -37,6 +37,10 @@ class Config:
     # 测试登录开关：答辩演示/开发环境默认 1；生产必须设为 0
     TEST_LOGIN_ENABLED = os.getenv("TEST_LOGIN_ENABLED", "1") == "1"
 
+    # 账号登录：历史测试账号统一回填的初始密码。生产环境务必通过环境变量覆盖。
+    # 仅影响 openid 为空的历史账号；注册新账号使用用户自选密码。
+    DEFAULT_PASSWORD = os.getenv("DEFAULT_PASSWORD", "123456")
+
     # 全站管理员后台密钥：留空则后台完全关闭（接口统一返回 FORBIDDEN）。
     # 与用户体系解耦——不新增 is_admin 字段、不改动任何现有账号，
     # 仅凭 X-Admin-Key 请求头鉴权。生产必须显式配置。

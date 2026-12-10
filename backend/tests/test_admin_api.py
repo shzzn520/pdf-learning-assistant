@@ -163,12 +163,122 @@ def test_detail_lists(client):
     assert sum(1 for a in answers["items"] if a["is_correct"]) == 1
 
     checkins = client.get("/api/v1/admin/checkins", headers=KEY).get_json()["data"]
-    assert checkins["total"] == 2
+    # 按用户聚合：两条记录（今天 + 3 天前）属于同一个人，列表只有一行
+    assert checkins["total"] == 1
+    assert checkins["checkin_records"] == 2
 
     friendships = client.get("/api/v1/admin/friendships", headers=KEY).get_json()["data"]
     assert friendships["total"] == 1
     assert friendships["items"][0]["user"] == "甲同学"
     assert friendships["items"][0]["friend"] == "乙同学"
+
+
+def test_checkin_search_by_user_and_range(client):
+    """打卡按用户聚合：一人一行，行上是最近一次；累计/连续仍按全量算。"""
+    ids = _seed_details(client)
+    uid = ids["u1"]
+    today = date.today()
+    with client.application.app_context():
+        db.session.add_all([
+            Checkin(user_id=uid, checkin_date=today - timedelta(days=1)),
+            Checkin(user_id=uid, checkin_date=today - timedelta(days=2)),
+        ])
+        db.session.commit()
+
+    by_user = client.get(f"/api/v1/admin/checkins?user_id={uid}", headers=KEY).get_json()["data"]
+    assert by_user["total"] == 1           # 4 条记录 = 1 个人
+    assert by_user["checkin_records"] == 4
+    row = by_user["items"][0]
+    assert row["checkin_date"] == today.isoformat()   # 行上是最近一次
+    assert row["checkin_days"] == 4
+    assert row["streak"] == 4  # today 起连续 4 天
+    assert row["first_date"] == (today - timedelta(days=3)).isoformat()
+
+    other = client.get(f"/api/v1/admin/checkins?user_id={ids['u2']}", headers=KEY).get_json()["data"]
+    assert other["total"] == 0
+
+    assert client.get("/api/v1/admin/checkins?range=7d", headers=KEY).get_json()["data"]["total"] == 1
+    assert client.get("/api/v1/admin/checkins?range=30d", headers=KEY).get_json()["data"]["total"] == 1
+    assert client.get("/api/v1/admin/checkins?range=today", headers=KEY).get_json()["data"]["total"] == 1
+
+    detail = client.get(f"/api/v1/admin/users/{uid}/checkins", headers=KEY).get_json()["data"]
+    assert detail["total"] == 4
+    assert detail["streak"] == 4
+    assert len(detail["recent"]) == 30
+    assert sum(1 for day in detail["recent"] if day["checked"]) == 4
+    assert detail["recent"][-1]["is_today"] is True
+    assert detail["recent"][-1]["checked"] is True
+
+    missing = client.get("/api/v1/admin/users/99999/checkins", headers=KEY).get_json()
+    assert missing["code"] != 0
+
+
+def test_checkin_list_one_row_per_user(client):
+    """多人多天打卡：列表每人只出现一行，行上是各自最近一次打卡。"""
+    ids = _seed_details(client)
+    u1, u2 = ids["u1"], ids["u2"]
+    today = date.today()
+    with client.application.app_context():
+        db.session.add_all([
+            Checkin(user_id=u1, checkin_date=today - timedelta(days=1)),
+            Checkin(user_id=u2, checkin_date=today),
+            Checkin(user_id=u2, checkin_date=today - timedelta(days=2)),
+        ])
+        db.session.commit()
+
+    data = client.get("/api/v1/admin/checkins", headers=KEY).get_json()["data"]
+    assert data["total"] == 2                 # 两个用户
+    assert data["checkin_records"] == 5       # u1 三天 + u2 两天
+    assert len(data["items"]) == 2
+
+    by_user = {row["user_id"]: row for row in data["items"]}
+    assert set(by_user) == {u1, u2}
+    assert by_user[u1]["checkin_date"] == today.isoformat()
+    assert by_user[u2]["checkin_date"] == today.isoformat()
+    assert by_user[u1]["checkin_days"] == 3
+    assert by_user[u2]["checkin_days"] == 2
+
+    # 概览的实体条数与列表口径一致（人数），次数另见 checkins
+    overview = client.get("/api/v1/admin/overview", headers=KEY).get_json()["data"]
+    assert overview["checkin_users"] == 2
+    assert overview["checkins"] == 5
+
+
+def test_checkin_detail_returns_exact_times(client):
+    """打卡详情要给出具体打卡时刻（几点打的），而不只是日期。
+
+    列表行只有相对时间，审核时需要精确到分秒的时刻；口径仍是 UTC 存储、
+    前端本地化，因此这里只校验确实返回了该条记录的时间戳。
+    """
+    ids = _seed_details(client)
+    uid = ids["u1"]
+    moment = datetime(2026, 12, 10, 1, 5, 30)
+
+    with client.application.app_context():
+        # 种子已为 u1 建了今天的打卡，这里把它改成确定时刻，避免触发唯一约束
+        row = Checkin.query.filter_by(user_id=uid, checkin_date=date.today()).first()
+        row.created_at = moment
+        db.session.commit()
+
+    detail = client.get(f"/api/v1/admin/users/{uid}/checkins", headers=KEY).get_json()["data"]
+    assert detail["records"], "应返回最近打卡时刻列表"
+    first = detail["records"][0]
+    assert first["date"] == date.today().isoformat()
+    assert first["checkin_at"] == moment.isoformat()
+    assert detail["today_at"] == moment.isoformat()
+    # 最多返回 10 条，避免详情面板无限增长
+    assert len(detail["records"]) <= 10
+
+
+def test_checkin_streak_breaks_when_gap(client):
+    """断一天后连续天数只算到断点，不把历史累计当连续。"""
+    ids = _seed_details(client)
+    uid = ids["u1"]
+
+    # 种子数据只有 today 与 today-3，中间断档
+    detail = client.get(f"/api/v1/admin/users/{uid}/checkins", headers=KEY).get_json()["data"]
+    assert detail["total"] == 2
+    assert detail["streak"] == 1
 
 
 def test_today_filter(client):
@@ -309,3 +419,86 @@ def test_document_detail_preview_url_only_for_image(client):
 
     pdf_doc = client.get(f"/api/v1/admin/documents/{ids['d1']}", headers=KEY).get_json()["data"]
     assert pdf_doc["preview_url"] == ""
+
+
+def test_course_detail(client):
+    """课程详情：归属用户 + 文档清单（各带知识点/题目/作答量）+ 全课程汇总。"""
+    ids = _seed_details(client)
+    res = client.get(f"/api/v1/admin/courses/{ids['c1']}", headers=KEY).get_json()
+    assert res["code"] == 0
+    course = res["data"]
+    assert course["name"] == "甲的课程"
+    assert course["owner"] == "甲同学"
+    assert course["stats"]["documents"] == 1
+    assert course["stats"]["knowledge_points"] == 1
+    assert course["stats"]["questions"] == 1
+    assert course["stats"]["answers"] == 2
+    doc = course["documents"][0]
+    assert doc["filename"] == "a.pdf"
+    assert doc["knowledge_points"] == 1
+    assert doc["questions"] == 1
+    assert doc["answers"] == 2
+
+
+def test_knowledge_point_detail(client):
+    """知识点详情：正文/来源位置 + 归属链路 + 旗下题目与作答统计。"""
+    ids = _seed_details(client)
+    res = client.get(f"/api/v1/admin/knowledge-points/{ids['kp']}", headers=KEY).get_json()
+    assert res["code"] == 0
+    kp = res["data"]
+    assert kp["title"] == "光合作用"
+    assert kp["content"] == "叶绿体中进行"
+    assert kp["content_truncated"] is False
+    assert kp["document"]["filename"] == "a.pdf"
+    assert kp["course"]["name"] == "甲的课程"
+    assert kp["owner"] == "甲同学"
+    assert kp["stats"]["questions"] == 1
+    assert kp["stats"]["answers"] == 2
+    assert kp["stats"]["correct"] == 1
+    assert kp["stats"]["wrong"] == 1
+    assert kp["stats"]["accuracy"] == 0.5
+    assert kp["questions"][0]["question_text"] == "光合作用的场所是？"
+
+
+def test_remove_knowledge_point_cascades_only_target(client):
+    """删除知识点：连带删除旗下题目与答题记录，同文档其它知识点与文档本身不受影响。"""
+    ids = _seed_details(client)
+    with client.application.app_context():
+        other = KnowledgePoint(
+            document_id=ids["d1"], title="呼吸作用", content="线粒体中进行", page_start=4, page_end=5
+        )
+        db.session.add(other)
+        db.session.commit()
+        other_id = other.id
+
+    res = client.delete(f"/api/v1/admin/knowledge-points/{ids['kp']}", headers=KEY).get_json()
+    assert res["code"] == 0
+    assert res["data"]["deleted"] is True
+    assert res["data"]["questions"] == 1
+
+    with client.application.app_context():
+        assert db.session.get(KnowledgePoint, ids["kp"]) is None
+        assert db.session.get(KnowledgePoint, other_id) is not None
+        assert db.session.query(Question).filter(Question.knowledge_point_id == ids["kp"]).count() == 0
+        assert db.session.query(AnswerRecord).count() == 0
+        assert db.session.get(Document, ids["d1"]) is not None
+
+
+def test_course_and_knowledge_detail_require_key_and_handle_missing(client):
+    """课程 / 知识点详情与删除同样要求密钥；不存在的资源返回对应错误码。"""
+    ids = _seed_details(client)
+    assert client.get(f"/api/v1/admin/courses/{ids['c1']}").status_code == 403
+    assert client.get(f"/api/v1/admin/knowledge-points/{ids['kp']}").status_code == 403
+    assert client.delete(f"/api/v1/admin/knowledge-points/{ids['kp']}").status_code == 403
+
+    missing_course = client.get("/api/v1/admin/courses/99999", headers=KEY)
+    assert missing_course.status_code == 404
+    assert missing_course.get_json()["code"] == 1001
+
+    missing_kp = client.get("/api/v1/admin/knowledge-points/99999", headers=KEY)
+    assert missing_kp.status_code == 404
+    assert missing_kp.get_json()["code"] == 1003
+
+    gone = client.delete("/api/v1/admin/knowledge-points/99999", headers=KEY).get_json()
+    assert gone["code"] == 0
+    assert gone["data"]["deleted"] is False

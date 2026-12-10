@@ -1,18 +1,22 @@
 <!-- 复习页（spec 3 复习页）：今日待复习与逾期任务，支持开始复习、完成或跳过。 -->
 <script setup lang="ts">
 import { ref, computed } from 'vue'
-import { onShow, onPullDownRefresh } from '@dcloudio/uni-app'
+import { onLoad, onShow, onPullDownRefresh } from '@dcloudio/uni-app'
 import { reviewApi, socialApi } from '../../api'
 import { dueText, pageRange, unitOfFormat } from '../../utils/format'
+import { ensureLogin } from '../../utils/guard'
 import type { ReviewResult, ReviewTask } from '../../types/api'
 import FadeIn from '../../components/animate/FadeIn.vue'
 import CountUp from '../../components/animate/CountUp.vue'
 import PointsBadge from '../../components/animate/PointsBadge.vue'
+import StateBlock from '../../components/State/State.vue'
 
 const today = ref<ReviewTask[]>([])
 const overdue = ref<ReviewTask[]>([])
 const upcoming = ref<ReviewTask[]>([])
 const loading = ref(true)
+/** 复习计划加载失败：与「今天真的没有任务」区分开，避免误报「已完成」 */
+const loadError = ref('')
 const busyId = ref(0)
 /** 每次 onShow 递增，驱动入场动画重播（tabBar 页常驻内存，不重新挂载） */
 const pageTick = ref(0)
@@ -42,13 +46,15 @@ const upcomingViews = computed(() =>
 
 async function load(): Promise<void> {
   /* 复习列表是主体：先独立加载，避免被附加接口拖垮 */
+  loadError.value = ''
   try {
     const data = await reviewApi.today()
     today.value = data.today || []
     overdue.value = data.overdue || []
     upcoming.value = data.upcoming || []
   } catch (e) {
-    /* 请求层已提示 */
+    // 失败时保留旧数据，但要比「今天没有任务」说得更清楚
+    loadError.value = '复习计划没能取到，可能是网络或服务暂时不可用'
   } finally {
     loading.value = false
   }
@@ -60,6 +66,11 @@ async function load(): Promise<void> {
     pointsTotal.value = 0
   }
 }
+
+onLoad(() => {
+  // tabBar 首屏同步挡一下未登录，避免先渲染空态再跳登录
+  ensureLogin()
+})
 
 onShow(() => {
   pageTick.value++
@@ -115,7 +126,7 @@ function goHome() {
 
 <template>
   <view class="page stack">
-    <view class="hero">
+    <view v-if="!loadError || total" class="hero">
       <view class="hero-main">
         <view class="hero-label">今日待复习</view>
         <view class="hero-num"><CountUp :to="total" :duration="1.8" :trigger="pageTick" /><text class="hero-unit">项</text></view>
@@ -134,6 +145,15 @@ function goHome() {
       <view class="skeleton-line w70" />
       <view class="skeleton-line w90" />
     </view>
+
+    <StateBlock
+      v-else-if="loadError && !total && !upcoming.length"
+      state="error"
+      title="复习计划加载失败"
+      :desc="loadError"
+      action-text="重新加载"
+      @action="load()"
+    />
 
     <view v-else-if="!total && !upcoming.length" class="card empty">
       <wd-icon name="check-circle" size="72rpx" color="#a7f3d0" />

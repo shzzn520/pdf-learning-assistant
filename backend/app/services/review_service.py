@@ -6,7 +6,7 @@ from typing import Dict, List, Optional
 from ..errors import BizError, ErrorCode
 from ..extensions import db
 from ..models import AnswerRecord, Document, KnowledgePoint, Question, ReviewTask, utcnow
-from . import points_service
+from . import grading_service, points_service
 from .knowledge_service import get_owned_knowledge
 
 # 已确认决策：天级序列 1/2/4/7/15/30；答错次日复习
@@ -182,14 +182,28 @@ def list_mistakes(
     for record, question, kp, _doc in rows:
         item = grouped.get(question.id)
         if item is None:
+            # 错题按 answered_at desc 排序，首条即最近一次答错，用它填充详情字段。
+            # 用户答案与正确答案均为已有数据：AnswerRecord.user_answer / Question.answer_text。
+            source_type = question.source_type or "ai"
+            source = (
+                question.exam_question.to_source_dict()
+                if source_type == "exam" and question.exam_question is not None
+                else None
+            )
             grouped[question.id] = {
                 "record_id": record.id,
                 "question_id": question.id,
                 "question_text": question.question_text,
                 "question_type": question.question_type,
                 "options": question.options or [],
+                "difficulty": question.difficulty,
                 "knowledge_point_id": question.knowledge_point_id,
                 "knowledge_title": kp.title,
+                "user_answer": record.user_answer or "",
+                "correct_answer": grading_service.correct_answer_text(question),
+                "explanation": question.explanation or "",
+                "source_type": source_type,
+                "source": source,
                 "wrong_count": 1,
                 "last_answered_at": record.answered_at.isoformat(),
             }

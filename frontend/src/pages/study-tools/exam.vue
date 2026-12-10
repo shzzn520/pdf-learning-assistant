@@ -270,13 +270,25 @@ function restart(): void {
             <text class="option-text">{{ option }}</text>
           </view>
         </view>
-        <textarea
-          v-else
+        <!-- 填空：单行输入 -->
+        <input
+          v-else-if="question.question_type === 'fill'"
           class="field answer-field"
           :value="answerOf(question)"
-          maxlength="500"
-          :placeholder="question.question_type === 'essay' ? '请输入简答要点' : '请输入答案'"
+          maxlength="200"
+          placeholder="请输入答案"
           placeholder-class="field-ph"
+          @input="answers[question.id] = $event.detail.value; persistExam()"
+        />
+        <!-- 简答：多行输入，保留空格与换行，长答案可另起一行继续书写 -->
+        <textarea
+          v-else
+          class="field answer-field essay-field"
+          :value="answerOf(question)"
+          maxlength="2000"
+          placeholder="请在空格内填写答案，可根据需要换行；答案较长时可另起一行继续书写"
+          placeholder-class="field-ph"
+          auto-height
           @input="answers[question.id] = $event.detail.value; persistExam()"
         />
       </view>
@@ -331,6 +343,8 @@ function restart(): void {
 .option.selected .option-key { background: $primary; color: #fff; }
 .option-text { flex: 1; color: $text-main; font-size: 23rpx; line-height: 1.5; }
 .answer-field { width: 100%; min-height: 120rpx; box-sizing: border-box; margin-top: 20rpx; padding: 20rpx; background: #f8fafc; border-radius: $radius-md; }
+/* 简答题：多行文本域，显式保留空格与换行，最小高度保证长答案可读 */
+.essay-field { min-height: 220rpx; line-height: 1.65; white-space: pre-wrap; word-break: break-word; }
 .hint { color: $text-muted; text-align: center; font-size: 21rpx; }
 .result-card { padding: 38rpx 28rpx; text-align: center; color: #fff; border-radius: $radius-lg; background: $primary; box-shadow: 0 10rpx 22rpx rgba(15, 118, 110, .18); }
 .result-label { color: rgba(255,255,255,.82); font-size: 23rpx; }

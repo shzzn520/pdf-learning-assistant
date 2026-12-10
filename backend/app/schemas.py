@@ -15,6 +15,7 @@ Difficulty = Literal["easy", "medium", "hard"]
 # 字段名 → 中文字段名，用于拼装可读的校验提示
 FIELD_LABELS = {
     "nickname": "昵称",
+    "password": "密码",
     "code": "登录凭证",
     "name": "课程名称",
     "description": "课程简介",
@@ -64,6 +65,44 @@ class WechatLoginIn(BaseSchema):
     code: str = Field(min_length=1, max_length=128)
     nickname: Optional[str] = Field(default=None, max_length=100)
     avatar_url: Optional[str] = Field(default=None, max_length=500)
+
+
+class RegisterIn(BaseSchema):
+    """账号注册：昵称即登录标识 + 自选密码。昵称与 openid 账号互不干扰。"""
+
+    nickname: str = Field(min_length=1, max_length=32)
+    password: str = Field(min_length=6, max_length=64)
+
+    @field_validator("nickname")
+    @classmethod
+    def nickname_not_blank(cls, value: str) -> str:
+        value = (value or "").strip()
+        if not value:
+            raise ValueError("昵称不能为空")
+        return value
+
+    @field_validator("password")
+    @classmethod
+    def password_not_blank(cls, value: str) -> str:
+        value = value or ""
+        if not value.strip():
+            raise ValueError("密码不能为空")
+        return value
+
+
+class PasswordLoginIn(BaseSchema):
+    """密码登录：昵称 + 密码。"""
+
+    nickname: str = Field(min_length=1, max_length=32)
+    password: str = Field(min_length=1, max_length=64)
+
+    @field_validator("nickname")
+    @classmethod
+    def nickname_not_blank(cls, value: str) -> str:
+        value = (value or "").strip()
+        if not value:
+            raise ValueError("昵称不能为空")
+        return value
 
 
 class CourseCreateIn(BaseSchema):
@@ -246,6 +285,29 @@ class ChatSendIn(BaseSchema):
         if not value:
             raise ValueError("消息内容不能为空")
         return value
+
+
+class AdminModerateIn(BaseSchema):
+    """后台审核消息：标记违规 / 隐藏 / 恢复，原因必填以便追溯。"""
+
+    action: Literal["flag", "hide", "restore"]
+    reason: str = Field(default="", max_length=200)
+
+    @field_validator("reason")
+    @classmethod
+    def reason_required(cls, value: str) -> str:
+        return (value or "").strip()
+
+
+class AdminReasonIn(BaseSchema):
+    """后台处置：删除消息、限制互动、解除好友都要求填写原因。"""
+
+    reason: str = Field(default="", max_length=200)
+
+    @field_validator("reason")
+    @classmethod
+    def reason_required(cls, value: str) -> str:
+        return (value or "").strip()
 
 
 def validate_payload(schema_cls, payload: dict):

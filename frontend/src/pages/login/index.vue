@@ -1,7 +1,7 @@
-<!-- 登录页（spec 3 登录页）：首版测试登录为主，微信环境额外提供微信登录入口。 -->
+<!-- 登录页：账号密码登录 / 注册为主，微信环境额外提供微信登录入口。 -->
 <script setup lang="ts">
 import { ref } from 'vue'
-import { onShow } from '@dcloudio/uni-app'
+import { onLoad, onShow } from '@dcloudio/uni-app'
 import { authApi } from '../../api'
 import { useUserStore } from '../../stores/user'
 import RevealText from '../../components/animate/RevealText.vue'
@@ -10,18 +10,39 @@ import TapRipple from '../../components/animate/TapRipple.vue'
 import type { LoginData } from '../../types/api'
 
 const user = useUserStore()
+type Mode = 'login' | 'register'
+const mode = ref<Mode>('login')
 const nickname = ref('')
+const password = ref('')
+const confirmPassword = ref('')
 const loading = ref(false)
 const wechatEnabled = ref(false)
 /** 每次 onShow 递增，驱动入场动画重播 */
 const pageTick = ref(0)
+/** 登录失效或守卫跳来时的原页面：登录成功后回到这里，而不是一律回首页 */
+const redirect = ref('')
+
+const tabs: Array<{ key: Mode; label: string }> = [
+  { key: 'login', label: '账号登录' },
+  { key: 'register', label: '注册账号' }
+]
+
+/** 只接受站内绝对路径，防止被外部参数带到任意地址 */
+function readRedirect(value?: string): string {
+  const path = value ? decodeURIComponent(value) : ''
+  return path.indexOf('/pages/') === 0 ? path : ''
+}
+
+onLoad((options: Record<string, string>) => {
+  redirect.value = readRedirect(options?.redirect)
+})
 
 onShow(() => {
   pageTick.value++
   user.restore()
-  // 已登录直接进首页，避免每次冷启动都停在登录页
+  // 已登录直接进目标页，避免每次冷启动都停在登录页
   if (user.isLogin) {
-    uni.reLaunch({ url: '/pages/index/index' })
+    enterApp()
     return
   }
   // #ifdef MP-WEIXIN
@@ -29,25 +50,64 @@ onShow(() => {
   // #endif
 })
 
-/** 登录成功后统一跳首页（reLaunch 清空页面栈，防止返回登录页）。 */
-function afterLogin(data: LoginData): void {
-  user.save(data)
-  uni.reLaunch({ url: '/pages/index/index' })
+/** 登录成功（或已登录）后的落点：有回跳地址去回跳，否则回首页。 */
+function enterApp(): void {
+  const target = redirect.value
+  redirect.value = ''
+  // reLaunch 同时支持 tabBar 页与普通页，避免 switchTab 不能带 query 的问题
+  uni.reLaunch({ url: target || '/pages/index/index' })
 }
 
-async function handleTestLogin(): Promise<void> {
-  const name = nickname.value.trim()
+/** 切换模式时清空密码，避免账号/注册间串值 */
+function switchMode(next: Mode): void {
+  mode.value = next
+  password.value = ''
+  confirmPassword.value = ''
+}
+
+/** 登录成功后统一落到目标页（reLaunch 清空页面栈，防止返回登录页）。 */
+function afterLogin(data: LoginData): void {
+  user.save(data)
+  enterApp()
+}
+
+function checkNickname(name: string): boolean {
   if (!name) {
     uni.showToast({ title: '请输入昵称', icon: 'none' })
+    return false
+  }
+  if (name.length > 32) {
+    uni.showToast({ title: '昵称不超过 32 个字', icon: 'none' })
+    return false
+  }
+  return true
+}
+
+/** 账号登录 / 注册统一提交入口。 */
+async function submit(): Promise<void> {
+  const name = nickname.value.trim()
+  if (!checkNickname(name)) return
+  const pwd = password.value
+  if (!pwd) {
+    uni.showToast({ title: '请输入密码', icon: 'none' })
     return
   }
-  if (name.length > 20) {
-    uni.showToast({ title: '昵称不超过 20 个字', icon: 'none' })
-    return
+  if (mode.value === 'register') {
+    if (pwd.length < 6) {
+      uni.showToast({ title: '密码至少 6 位', icon: 'none' })
+      return
+    }
+    if (pwd !== confirmPassword.value) {
+      uni.showToast({ title: '两次密码不一致', icon: 'none' })
+      return
+    }
   }
   loading.value = true
   try {
-    afterLogin(await authApi.testLogin(name))
+    const data = mode.value === 'register'
+      ? await authApi.register(name, pwd)
+      : await authApi.login(name, pwd)
+    afterLogin(data)
   } catch (e) {
     /* 请求层已统一提示 */
   } finally {
@@ -70,7 +130,7 @@ function handleWechatLogin(): void {
     },
     fail: () => {
       loading.value = false
-      uni.showToast({ title: '微信授权失败，可先用测试登录', icon: 'none' })
+      uni.showToast({ title: '微信授权失败，可先用账号密码登录', icon: 'none' })
     }
   })
 }
@@ -90,20 +150,60 @@ function handleWechatLogin(): void {
 
     <FadeIn :delay="220" :trigger="pageTick">
       <view class="card login-card">
+        <view class="mode-tabs">
+          <view
+            v-for="tab in tabs"
+            :key="tab.key"
+            class="mode-tab"
+            :class="{ 'mode-tab-active': mode === tab.key }"
+            @tap="switchMode(tab.key)"
+          >{{ tab.label }}</view>
+        </view>
+
         <view class="label">昵称</view>
         <input
           v-model="nickname"
           class="field"
           type="text"
-          maxlength="20"
-          placeholder="输入昵称，用于区分账号"
+          maxlength="32"
+          placeholder="输入昵称，作为登录账号"
           placeholder-class="field-ph"
-          confirm-type="done"
-          @confirm="handleTestLogin"
+          confirm-type="next"
         />
+
+        <view class="label label-gap">密码</view>
+        <input
+          v-model="password"
+          class="field"
+          :password="true"
+          maxlength="64"
+          placeholder="输入密码"
+          placeholder-class="field-ph"
+          :confirm-type="mode === 'register' ? 'next' : 'done'"
+          @confirm="mode === 'login' && submit()"
+        />
+
+        <block v-if="mode === 'register'">
+          <view class="label label-gap">确认密码</view>
+          <input
+            v-model="confirmPassword"
+            class="field"
+            :password="true"
+            maxlength="64"
+            placeholder="再次输入密码"
+            placeholder-class="field-ph"
+            confirm-type="done"
+            @confirm="submit"
+          />
+        </block>
+
+        <view v-if="mode === 'login'" class="hint-row">
+          <text class="hint-text">历史测试账号初始密码：123456</text>
+        </view>
+
         <TapRipple class="login-spark">
-          <button class="btn btn-primary btn-block login-btn" :disabled="loading" @tap="handleTestLogin">
-            {{ loading ? '登录中…' : '测试登录' }}
+          <button class="btn btn-primary btn-block login-btn" :disabled="loading" @tap="submit">
+            {{ loading ? '处理中…' : (mode === 'register' ? '注册并登录' : '登录') }}
           </button>
         </TapRipple>
 
@@ -117,7 +217,7 @@ function handleWechatLogin(): void {
     </FadeIn>
 
     <view class="login-foot">
-      <text class="t-caption t-muted">测试登录按昵称复用账号，便于连续演示</text>
+      <text class="t-caption t-muted">账号数据保存在本机与服务端，重启后仍可使用</text>
       <text class="t-caption t-muted">登录凭证仅保存在本机，服务端密钥不会下发到小程序</text>
     </view>
   </view>
@@ -171,11 +271,38 @@ function handleWechatLogin(): void {
 .login-card {
   padding: 36rpx 32rpx 32rpx;
 }
+.mode-tabs {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+  padding: 6rpx;
+  margin-bottom: 32rpx;
+  background: $primary-lighter;
+  border-radius: 18rpx;
+}
+.mode-tab {
+  flex: 1;
+  text-align: center;
+  padding: 16rpx 0;
+  font-size: 26rpx;
+  color: $text-muted;
+  border-radius: 14rpx;
+  transition: all 0.18s ease;
+}
+.mode-tab-active {
+  color: #ffffff;
+  font-weight: 600;
+  background: linear-gradient(135deg, $primary 0%, $primary-strong 100%);
+  box-shadow: 0 6rpx 16rpx rgba(15, 118, 110, 0.22);
+}
 .label {
   font-size: 26rpx;
   font-weight: 600;
   color: $text-secondary;
   margin-bottom: 12rpx;
+}
+.label-gap {
+  margin-top: 24rpx;
 }
 .field {
   height: 96rpx;
@@ -190,6 +317,13 @@ function handleWechatLogin(): void {
 .field-ph {
   color: $text-muted;
   font-size: 28rpx;
+}
+.hint-row {
+  margin-top: 16rpx;
+}
+.hint-text {
+  font-size: 22rpx;
+  color: $text-muted;
 }
 .login-btn {
   margin-top: 28rpx;
@@ -221,6 +355,6 @@ function handleWechatLogin(): void {
   gap: 8rpx;
 }
 
-/* 测试登录按钮的火花层需要撑满卡片宽度 */
+/* 登录按钮的火花层需要撑满卡片宽度 */
 .login-spark { display: flex; width: 100%; }
 </style>

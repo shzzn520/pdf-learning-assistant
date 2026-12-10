@@ -17,16 +17,22 @@ from ..clock import local_day_bounds, local_today
 from ..errors import BizError, ErrorCode
 from ..extensions import db
 from ..models import (
+    AdminAuditLog,
     AnswerRecord,
     ChatConversation,
     ChatMessage,
+    ChatModeration,
     Checkin,
     Course,
     Document,
+    ExamQuestionTag,
     Favorite,
     Flashcard,
     FocusSession,
     Friendship,
+    InteractionRestriction,
+    KnowledgeEmbedding,
+    KnowledgeMastery,
     KnowledgePoint,
     MockExam,
     MockExamItem,
@@ -103,9 +109,24 @@ def overview() -> dict:
         "answer_records": answered,
         "review_tasks": count(ReviewTask),
         "checkins": count(Checkin),
+        # 打卡列表按用户聚合，概览也给出「打过卡的人数」，避免与列表数字对不上
+        "checkin_users": int(
+            db.session.query(func.count(func.distinct(Checkin.user_id))).scalar() or 0
+        ),
         "favorites": count(Favorite),
-        "friendships": count(Friendship),
+        "friendships": _friendship_pair_count(),
         "chat_conversations": count(ChatConversation),
+        "chat_messages": count(ChatMessage),
+        "chat_flagged": int(db.session.query(func.count(ChatModeration.id)).filter(
+            ChatModeration.state == ChatModeration.STATE_FLAGGED
+        ).scalar() or 0),
+        "chat_hidden": int(db.session.query(func.count(ChatModeration.id)).filter(
+            ChatModeration.state == ChatModeration.STATE_HIDDEN
+        ).scalar() or 0),
+        "restricted_users": int(db.session.query(func.count(InteractionRestriction.id)).filter(
+            InteractionRestriction.active.is_(True)
+        ).scalar() or 0),
+        "audit_logs": count(AdminAuditLog),
         "tutor_sessions": count(TutorSession),
         "mock_exams": count(MockExam),
         "total_points": total_points,
@@ -147,6 +168,9 @@ def users(keyword: str = "", page: int = 1, size: int = 20, today: bool = False)
             "documents": int(doc_count),
             "answers": db.session.query(func.count(AnswerRecord.id)).filter(AnswerRecord.user_id == u.id).scalar() or 0,
             "checkins": db.session.query(func.count(Checkin.id)).filter(Checkin.user_id == u.id).scalar() or 0,
+            "restricted": db.session.query(func.count(InteractionRestriction.id)).filter(
+                InteractionRestriction.user_id == u.id, InteractionRestriction.active.is_(True)
+            ).scalar() > 0,
             "created_at": _iso(u.created_at),
         })
     return {"items": items, "total": total, "page": page, "size": size}
@@ -501,29 +525,415 @@ def question_answers(question_id: int, page: int = 1, size: int = 20, correct: s
     return {"items": items, "total": total, "page": page, "size": size, "correct": flag}
 
 
-def checkins(keyword: str = "", page: int = 1, size: int = 20, today: bool = False) -> dict:
-    """全站打卡记录：用户 + 日期；today 只看今天。"""
-    query = db.session.query(Checkin, User.nickname).join(User, Checkin.user_id == User.id)
+def course_detail(course_id: int) -> dict:
+    """课程详情：归属用户 + 文档清单（含各文档知识点/题目/作答量）+ 全课程汇总。"""
+    from sqlalchemy import func
+
+    row = (
+        db.session.query(Course, User)
+        .join(User, Course.user_id == User.id)
+        .filter(Course.id == course_id)
+        .first()
+    )
+    if not row:
+        raise BizError(ErrorCode.COURSE_NOT_FOUND, "课程不存在", 404)
+    course, owner = row
+
+    docs = (
+        db.session.query(Document)
+        .filter(Document.course_id == course_id)
+        .order_by(Document.id.desc())
+        .all()
+    )
+    doc_ids = [doc.id for doc in docs]
+
+    # 知识点 → 文档映射，用于把题目/作答量回摊到每个文档上
+    kp_doc = {}
+    if doc_ids:
+        kp_doc = dict(
+            db.session.query(KnowledgePoint.id, KnowledgePoint.document_id)
+            .filter(KnowledgePoint.document_id.in_(doc_ids))
+            .all()
+        )
+    kp_ids = list(kp_doc)
+
+    doc_kp_counts: dict[int, int] = {}
+    doc_question_counts: dict[int, int] = {}
+    doc_answer_counts: dict[int, int] = {}
+    if doc_ids:
+        doc_kp_counts = {
+            doc_id: int(count)
+            for doc_id, count in db.session.query(KnowledgePoint.document_id, func.count(KnowledgePoint.id))
+            .filter(KnowledgePoint.document_id.in_(doc_ids))
+            .group_by(KnowledgePoint.document_id)
+            .all()
+        }
+    if kp_ids:
+        for kp_id, count in (
+            db.session.query(Question.knowledge_point_id, func.count(Question.id))
+            .filter(Question.knowledge_point_id.in_(kp_ids))
+            .group_by(Question.knowledge_point_id)
+            .all()
+        ):
+            doc_question_counts[kp_doc[kp_id]] = doc_question_counts.get(kp_doc[kp_id], 0) + int(count)
+        for kp_id, count in (
+            db.session.query(Question.knowledge_point_id, func.count(AnswerRecord.id))
+            .join(AnswerRecord, AnswerRecord.question_id == Question.id)
+            .filter(Question.knowledge_point_id.in_(kp_ids))
+            .group_by(Question.knowledge_point_id)
+            .all()
+        ):
+            doc_answer_counts[kp_doc[kp_id]] = doc_answer_counts.get(kp_doc[kp_id], 0) + int(count)
+
+    mock_exams = int(
+        db.session.query(func.count(MockExam.id)).filter(MockExam.course_id == course_id).scalar() or 0
+    )
+
+    return {
+        "id": course.id,
+        "name": course.name,
+        "description": course.description,
+        "deleted": bool(course.deleted_at),
+        "created_at": _iso(course.created_at),
+        "owner": owner.nickname,
+        "owner_id": owner.id,
+        "documents": [
+            {
+                "id": doc.id,
+                "filename": doc.filename,
+                "status": doc.status,
+                "file_format": doc.file_format,
+                "page_count": doc.page_count,
+                "deleted": bool(doc.deleted_at),
+                "created_at": _iso(doc.created_at),
+                "knowledge_points": doc_kp_counts.get(doc.id, 0),
+                "questions": doc_question_counts.get(doc.id, 0),
+                "answers": doc_answer_counts.get(doc.id, 0),
+            }
+            for doc in docs
+        ],
+        "stats": {
+            "documents": len(docs),
+            "knowledge_points": sum(doc_kp_counts.values()),
+            "questions": sum(doc_question_counts.values()),
+            "answers": sum(doc_answer_counts.values()),
+            "mock_exams": mock_exams,
+        },
+    }
+
+
+# 知识点正文可能很长（整章原文），后台详情只下发前若干字符，避免响应过大
+KP_CONTENT_LIMIT = 8000
+
+
+def knowledge_point_detail(knowledge_point_id: int) -> dict:
+    """知识点详情：正文/摘要/来源位置 + 归属链路 + 旗下题目与作答统计。"""
+    from sqlalchemy import case, func
+
+    row = (
+        db.session.query(KnowledgePoint, Document, Course, User)
+        .join(Document, KnowledgePoint.document_id == Document.id)
+        .join(Course, Document.course_id == Course.id)
+        .join(User, Course.user_id == User.id)
+        .filter(KnowledgePoint.id == knowledge_point_id)
+        .first()
+    )
+    if not row:
+        raise BizError(ErrorCode.KNOWLEDGE_NOT_FOUND, "知识点不存在", 404)
+    kp, doc, course, owner = row
+
+    questions = (
+        db.session.query(Question)
+        .filter(Question.knowledge_point_id == knowledge_point_id)
+        .order_by(Question.id.desc())
+        .all()
+    )
+    q_ids = [q.id for q in questions]
+
+    answer_stats: dict[int, tuple[int, int]] = {}
+    total_answers = 0
+    total_correct = 0
+    user_count = 0
+    if q_ids:
+        for q_id, answers, correct in (
+            db.session.query(
+                AnswerRecord.question_id,
+                func.count(AnswerRecord.id),
+                func.coalesce(func.sum(case((AnswerRecord.is_correct.is_(True), 1), else_=0)), 0),
+            )
+            .filter(AnswerRecord.question_id.in_(q_ids))
+            .group_by(AnswerRecord.question_id)
+            .all()
+        ):
+            answer_stats[q_id] = (int(answers or 0), int(correct or 0))
+        totals = db.session.query(
+            func.count(AnswerRecord.id),
+            func.coalesce(func.sum(case((AnswerRecord.is_correct.is_(True), 1), else_=0)), 0),
+            func.count(func.distinct(AnswerRecord.user_id)),
+        ).filter(AnswerRecord.question_id.in_(q_ids)).first()
+        total_answers, total_correct, user_count = (
+            int(totals[0] or 0),
+            int(totals[1] or 0),
+            int(totals[2] or 0),
+        )
+
+    count_of = lambda model: int(
+        db.session.query(func.count(model.id))
+        .filter(model.knowledge_point_id == knowledge_point_id)
+        .scalar() or 0
+    )
+
+    content = kp.content or ""
+    return {
+        "id": kp.id,
+        "title": kp.title,
+        "section_title": kp.section_title,
+        "summary": kp.summary,
+        "content": content[:KP_CONTENT_LIMIT],
+        "content_truncated": len(content) > KP_CONTENT_LIMIT,
+        "page_start": kp.page_start,
+        "page_end": kp.page_end,
+        "created_at": _iso(kp.created_at),
+        "document": {
+            "id": doc.id,
+            "filename": doc.filename,
+            "file_format": doc.file_format,
+            "page_count": doc.page_count,
+        },
+        "course": {"id": course.id, "name": course.name},
+        "owner": owner.nickname,
+        "owner_id": owner.id,
+        "questions": [
+            {
+                "id": q.id,
+                "question_type": q.question_type,
+                "difficulty": q.difficulty,
+                "source_type": q.source_type,
+                "question_text": (q.question_text or "").replace("\n", " ").strip()[:120],
+                "answers": answer_stats.get(q.id, (0, 0))[0],
+                "correct": answer_stats.get(q.id, (0, 0))[1],
+            }
+            for q in questions
+        ],
+        "stats": {
+            "questions": len(questions),
+            "answers": total_answers,
+            "correct": total_correct,
+            "wrong": total_answers - total_correct,
+            "accuracy": round(total_correct / total_answers, 4) if total_answers else 0.0,
+            "users": user_count,
+            "favorites": count_of(Favorite),
+            "flashcards": count_of(Flashcard),
+            "review_tasks": count_of(ReviewTask),
+            "tutor_sessions": count_of(TutorSession),
+        },
+    }
+
+
+def _checkin_range(range_key: str = "", today: bool = False):
+    """打卡日期区间：today / 7d / 30d，返回 (start, end) 闭区间；None 表示不限。"""
+    key = (range_key or "").strip().lower()
+    if today or key in ("today", "1"):
+        day = local_today()
+        return day, day
+    if key in ("7d", "week"):
+        return local_today() - timedelta(days=6), local_today()
+    if key in ("30d", "month"):
+        return local_today() - timedelta(days=29), local_today()
+    return None, None
+
+
+def _checkin_streak(days) -> int:
+    """连续打卡天数：从今天（今天未打卡则从昨天）往前数，断一天即止。"""
+    if not days:
+        return 0
+    today = local_today()
+    cursor = today if today in days else today - timedelta(days=1)
+    count = 0
+    while cursor in days:
+        count += 1
+        cursor -= timedelta(days=1)
+    return count
+
+
+def checkins(keyword: str = "", page: int = 1, size: int = 20, today: bool = False,
+             user_id: int = 0, range_key: str = "") -> dict:
+    """全站打卡：一个用户一行，展示其最近一次打卡；点开再看历史时刻。
+
+    同一用户每天一条记录，按记录平铺会让同一个人重复出现（如 4 天 = 4 行），
+    后台真正关心的是「谁在坚持、最后一次几点打的」，因此按用户聚合：
+    * `total` 是**用户数**（分页口径），`checkin_records` 才是打卡总次数；
+    * 行上的日期/时刻取该用户最近一次记录（筛选范围内有记录时必然落在范围内）；
+    * `checkin_days` / `streak` / `first_date` 仍按全量记录算，不受筛选影响。
+    """
+    from sqlalchemy import func
+
+    conds = []
     if keyword:
-        query = query.filter(User.nickname.like(f"%{keyword}%"))
-    if today:
-        query = query.filter(Checkin.checkin_date == local_today())
-    total = query.count()
-    rows = query.order_by(Checkin.id.desc()).offset((page - 1) * size).limit(size).all()
+        conds.append(User.nickname.like(f"%{keyword}%"))
+    try:
+        uid = max(0, int(user_id or 0))
+    except (TypeError, ValueError):
+        uid = 0
+    if uid:
+        conds.append(Checkin.user_id == uid)
+    start, end = _checkin_range(range_key, today)
+    if start and end:
+        conds.append(Checkin.checkin_date >= start)
+        conds.append(Checkin.checkin_date <= end)
+
+    base = db.session.query(Checkin.user_id).join(User, Checkin.user_id == User.id).filter(*conds)
+    total = base.group_by(Checkin.user_id).count()      # 用户数
+    checkin_records = base.count()                       # 打卡次数
+
+    page_rows = (
+        db.session.query(Checkin.user_id, func.max(Checkin.checkin_date).label("last_day"))
+        .join(User, Checkin.user_id == User.id)
+        .filter(*conds)
+        .group_by(Checkin.user_id)
+        .order_by(func.max(Checkin.checkin_date).desc(), func.max(Checkin.id).desc())
+        .offset((page - 1) * size)
+        .limit(size)
+        .all()
+    )
+    user_ids = [row[0] for row in page_rows]
+    if not user_ids:
+        return {
+            "items": [], "total": 0, "checkin_records": 0,
+            "page": page, "size": size,
+        }
+
+    # 本页用户的所有记录一次取回：最新一条做行内容，日期集合算累计/连续
+    latest = {}
+    day_sets = {}
+    for record in (
+        db.session.query(Checkin)
+        .filter(Checkin.user_id.in_(user_ids))
+        .order_by(Checkin.checkin_date.desc(), Checkin.id.desc())
+    ):
+        latest.setdefault(record.user_id, record)
+        day_sets.setdefault(record.user_id, set()).add(record.checkin_date)
+    names = dict(
+        db.session.query(User.id, User.nickname).filter(User.id.in_(user_ids)).all()
+    )
+
     items = []
-    for record, nickname in rows:
+    for user_id_value, _last_day in page_rows:
+        record = latest[user_id_value]
+        days = day_sets.get(user_id_value) or set()
         items.append({
             "id": record.id,
-            "user_id": record.user_id,
-            "nickname": nickname,
+            "user_id": user_id_value,
+            "nickname": names.get(user_id_value) or "",
             "checkin_date": _iso(record.checkin_date),
             "created_at": _iso(record.created_at),
+            "checkin_days": len(days),
+            "streak": _checkin_streak(days),
+            "first_date": _iso(min(days)) if days else None,
         })
-    return {"items": items, "total": total, "page": page, "size": size}
+    return {
+        "items": items, "total": total, "checkin_records": checkin_records,
+        "page": page, "size": size,
+    }
+
+
+def checkin_detail(user_id: int, days: int = 30) -> dict:
+    """单个用户的打卡详情：累计 / 连续 / 本月 + 最近 N 天逐日打卡状态 + 具体打卡时刻。
+
+    「哪天打的」由 checkin_date 决定，而「几点打的」只有 created_at 知道；
+    后台审核时需要看到具体时刻（例如凌晨 00:05 打卡与 23:59 打卡含义不同），
+    因此额外返回最近 10 次的打卡时刻，回调统一遵循 UTC 存储、前端本地化。
+    """
+    user = db.session.get(User, user_id)
+    if user is None:
+        raise BizError(ErrorCode.VALIDATION, "用户不存在")
+    rows = db.session.query(Checkin.checkin_date).filter(Checkin.user_id == user_id).all()
+    days_all = sorted({row[0] for row in rows})
+    day_set = set(days_all)
+    today = local_today()
+    span = max(7, min(int(days or 30), 90))
+    start = today - timedelta(days=span - 1)
+    month_start = today.replace(day=1)
+
+    # 最近 10 次打卡的具体时刻（含本次列表行所在那一天）
+    recent_times = (
+        db.session.query(Checkin.checkin_date, Checkin.created_at)
+        .filter(Checkin.user_id == user_id)
+        .order_by(Checkin.checkin_date.desc(), Checkin.id.desc())
+        .limit(10)
+        .all()
+    )
+    records = [
+        {"date": _iso(day), "checkin_at": _iso(at)}
+        for day, at in recent_times
+    ]
+    today_at = next((at for day, at in recent_times if day == today), None)
+    return {
+        "user_id": user.id,
+        "nickname": user.nickname,
+        "avatar_url": user.avatar_url,
+        "total": len(days_all),
+        "streak": _checkin_streak(day_set),
+        "month_count": sum(1 for day in days_all if day >= month_start),
+        "first_date": _iso(days_all[0]) if days_all else None,
+        "last_date": _iso(days_all[-1]) if days_all else None,
+        "window": {"start": _iso(start), "end": _iso(today), "days": span},
+        "records": records,
+        "today_at": _iso(today_at),
+        "recent": [
+            {
+                "date": _iso(start + timedelta(days=offset)),
+                "checked": (start + timedelta(days=offset)) in day_set,
+                "is_today": (start + timedelta(days=offset)) == today,
+            }
+            for offset in range(span)
+        ],
+    }
+
+
+def _friendship_pair_filter():
+    """好友对去重条件：A↔B 在 friendships 里是双向两条记录，列表只留一条代表行。
+
+    生效的关系两边各有一条 accepted 记录，只取 user_id 较小的那条作为代表；
+    若反向没有 accepted 记录（历史单边数据、对方尚未确认），则保留当前行，
+    避免去重把真实存在的单向关系连同待确认申请一起藏掉。
+    """
+    from sqlalchemy import and_, or_
+    from sqlalchemy.orm import aliased
+
+    reverse = aliased(Friendship)
+    reverse_accepted = db.select(reverse.id).where(
+        reverse.user_id == Friendship.friend_id,
+        reverse.friend_id == Friendship.user_id,
+        reverse.status == Friendship.STATUS_ACCEPTED,
+    ).exists()
+    return or_(
+        ~reverse_accepted,
+        and_(
+            Friendship.status == Friendship.STATUS_ACCEPTED,
+            Friendship.user_id < Friendship.friend_id,
+        ),
+    )
+
+
+def _friendship_pair_count() -> int:
+    """好友对数量：按 (min(id), max(id)) 去重，与列表 total 口径一致。"""
+    from sqlalchemy import case, func
+
+    low = case(
+        (Friendship.user_id < Friendship.friend_id, Friendship.user_id),
+        else_=Friendship.friend_id,
+    )
+    high = case(
+        (Friendship.user_id < Friendship.friend_id, Friendship.friend_id),
+        else_=Friendship.user_id,
+    )
+    pairs = db.session.query(low.label("low"), high.label("high")).distinct().subquery()
+    return int(db.session.query(func.count()).select_from(pairs).scalar() or 0)
 
 
 def friendships(keyword: str = "", page: int = 1, size: int = 20) -> dict:
-    """全站好友关系：发起方 / 对方 / 状态。"""
+    """全站好友关系：发起方 / 对方 / 状态；A↔B 的双向记录合并为一行。"""
     from sqlalchemy import or_
     from sqlalchemy.orm import aliased
 
@@ -537,10 +947,25 @@ def friendships(keyword: str = "", page: int = 1, size: int = 20) -> dict:
     if keyword:
         like = f"%{keyword}%"
         query = query.filter(or_(owner.nickname.like(like), friend.nickname.like(like)))
+    query = query.filter(_friendship_pair_filter())
     total = query.count()
     rows = query.order_by(Friendship.id.desc()).offset((page - 1) * size).limit(size).all()
     items = []
     for record, owner_name, friend_name, owner_id, friend_id in rows:
+        # 好友行直接带会话 ID，后台可一键进入对话详情（无会话则为 0）
+        conv_id = db.session.query(ChatConversation.id).filter(
+            db.or_(
+                db.and_(ChatConversation.user_id == owner_id, ChatConversation.peer_id == friend_id),
+                db.and_(ChatConversation.user_id == friend_id, ChatConversation.peer_id == owner_id),
+            )
+        ).first()
+        # 该好友对在库里的记录条数：2 表示双向已互认，1 表示只有单边（待确认）
+        pair_records = int(db.session.query(db.func.count(Friendship.id)).filter(
+            db.or_(
+                db.and_(Friendship.user_id == owner_id, Friendship.friend_id == friend_id),
+                db.and_(Friendship.user_id == friend_id, Friendship.friend_id == owner_id),
+            )
+        ).scalar() or 0)
         items.append({
             "id": record.id,
             "user_id": owner_id,
@@ -548,9 +973,32 @@ def friendships(keyword: str = "", page: int = 1, size: int = 20) -> dict:
             "friend_id": friend_id,
             "friend": friend_name,
             "status": record.status,
+            "records": pair_records,
+            "conversation_id": int(conv_id[0]) if conv_id else 0,
             "created_at": _iso(record.created_at),
         })
     return {"items": items, "total": total, "page": page, "size": size}
+
+
+def _delete_knowledge_point_rows(kp_ids):
+    """按依赖顺序物理删除知识点及其题目、答题记录与用户维度引用。"""
+    if not kp_ids:
+        return
+    q_ids = [r[0] for r in db.session.query(Question.id).filter(Question.knowledge_point_id.in_(kp_ids))]
+    if q_ids:
+        for model, col in (
+            (AnswerRecord, "question_id"),
+            (MockExamItem, "question_id"),
+        ):
+            db.session.query(model).filter(getattr(model, col).in_(q_ids)).delete(synchronize_session=False)
+        db.session.query(Question).filter(Question.id.in_(q_ids)).delete(synchronize_session=False)
+    # 辅导消息按会话删除：必须先取会话 ID，再删会话，否则消息会变成孤儿
+    session_ids = [r[0] for r in db.session.query(TutorSession.id).filter(TutorSession.knowledge_point_id.in_(kp_ids))]
+    if session_ids:
+        db.session.query(TutorMessage).filter(TutorMessage.session_id.in_(session_ids)).delete(synchronize_session=False)
+    for model in (ReviewTask, Favorite, Flashcard, TutorSession, KnowledgeEmbedding, KnowledgeMastery, ExamQuestionTag):
+        db.session.query(model).filter(model.knowledge_point_id.in_(kp_ids)).delete(synchronize_session=False)
+    db.session.query(KnowledgePoint).filter(KnowledgePoint.id.in_(kp_ids)).delete(synchronize_session=False)
 
 
 def _delete_document_rows(document_ids):
@@ -558,29 +1006,26 @@ def _delete_document_rows(document_ids):
     if not document_ids:
         return
     kp_ids = [r[0] for r in db.session.query(KnowledgePoint.id).filter(KnowledgePoint.document_id.in_(document_ids))]
-    if kp_ids:
-        q_ids = [r[0] for r in db.session.query(Question.id).filter(Question.knowledge_point_id.in_(kp_ids))]
-        if q_ids:
-            for model, col in (
-                (AnswerRecord, "question_id"),
-                (MockExamItem, "question_id"),
-            ):
-                db.session.query(model).filter(getattr(model, col).in_(q_ids)).delete(synchronize_session=False)
-            db.session.query(Question).filter(Question.id.in_(q_ids)).delete(synchronize_session=False)
-        for model in (ReviewTask, Favorite, Flashcard, TutorSession):
-            db.session.query(model).filter(model.knowledge_point_id.in_(kp_ids)).delete(synchronize_session=False)
-        # 辅导消息按会话删除
-        session_ids = [r[0] for r in db.session.query(TutorSession.id).filter(TutorSession.knowledge_point_id.in_(kp_ids))]
-        if session_ids:
-            db.session.query(TutorMessage).filter(TutorMessage.session_id.in_(session_ids)).delete(synchronize_session=False)
-            db.session.query(TutorSession).filter(TutorSession.id.in_(session_ids)).delete(synchronize_session=False)
-        db.session.query(KnowledgePoint).filter(KnowledgePoint.id.in_(kp_ids)).delete(synchronize_session=False)
+    _delete_knowledge_point_rows(kp_ids)
     for model in (DocumentNote,):
         db.session.query(model).filter(model.document_id.in_(document_ids)).delete(synchronize_session=False)
     # 记录待删文件路径，提交后再删物理文件
     paths = [r[0] for r in db.session.query(Document.file_path).filter(Document.id.in_(document_ids))]
     db.session.query(Document).filter(Document.id.in_(document_ids)).delete(synchronize_session=False)
     return paths
+
+
+def remove_knowledge_point(knowledge_point_id: int) -> dict:
+    """删除单个知识点及其题目、答题记录与用户维度引用；不影响同文档的其它知识点。"""
+    kp = db.session.get(KnowledgePoint, knowledge_point_id)
+    if not kp:
+        return {"deleted": False, "reason": "知识点不存在"}
+    question_count = int(
+        db.session.query(Question.id).filter(Question.knowledge_point_id == knowledge_point_id).count()
+    )
+    _delete_knowledge_point_rows([knowledge_point_id])
+    db.session.commit()
+    return {"deleted": True, "id": knowledge_point_id, "questions": question_count}
 
 
 def remove_document(document_id: int) -> dict:
@@ -622,8 +1067,15 @@ def remove_user(user_id: int) -> dict:
         )
     ]
     if conv_ids:
+        db.session.query(ChatModeration).filter(
+            ChatModeration.conversation_id.in_(conv_ids)
+        ).delete(synchronize_session=False)
         db.session.query(ChatMessage).filter(ChatMessage.conversation_id.in_(conv_ids)).delete(synchronize_session=False)
         db.session.query(ChatConversation).filter(ChatConversation.id.in_(conv_ids)).delete(synchronize_session=False)
+    # 审核记录随用户删除；审计日志保留（仅存 ID 与快照，用于追溯）
+    db.session.query(InteractionRestriction).filter(
+        InteractionRestriction.user_id == user_id
+    ).delete(synchronize_session=False)
     db.session.query(ChatMessage).filter(
         (ChatMessage.sender_id == user_id) | (ChatMessage.reader_id == user_id)
     ).delete(synchronize_session=False)

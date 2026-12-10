@@ -26,6 +26,7 @@ def create_app(config_object=Config) -> Flask:
     with app.app_context():
         os.makedirs(app.config["UPLOAD_FOLDER"], exist_ok=True)
         _init_schema(app)
+        _init_account_passwords(app)
     from .parse_queue import start_worker
 
     start_worker(app)
@@ -53,6 +54,18 @@ def _init_schema(app: Flask) -> None:
             app.logger.warning("并发建表/补列竞态，另一 worker 已完成，忽略：%s", exc)
         else:
             raise
+
+
+def _init_account_passwords(app: Flask) -> None:
+    """启动时给历史测试账号统一回填初始密码（幂等，不影响已设密码与微信账号）。"""
+    from .services.auth_service import backfill_default_password
+
+    try:
+        filled = backfill_default_password()
+        if filled:
+            app.logger.info("账号密码初始化：为 %d 个历史测试账号回填初始密码", filled)
+    except Exception as exc:                  # 回填失败不阻断启动
+        app.logger.warning("账号密码初始化失败：%s", exc)
 
 
 def _init_cors(app: Flask) -> None:

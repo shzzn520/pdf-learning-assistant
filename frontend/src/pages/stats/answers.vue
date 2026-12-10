@@ -66,11 +66,11 @@ onLoad((options: Record<string, string>) => {
           {{ item.is_correct ? '对' : '错' }}
         </view>
         <view class="li-main">
-          <view class="q ellipsis">{{ item.question_text }}</view>
+          <view class="q">{{ item.question_text }}</view>
           <view class="meta">{{ item.course_name }} · {{ item.knowledge_title }}</view>
           <view class="meta">我的答案：{{ item.user_answer || '—' }}</view>
         </view>
-        <text class="t-caption t-faint">{{ (item.answered_at || '').slice(11, 16) }}</text>
+        <text class="time t-caption t-faint">{{ (item.answered_at || '').slice(11, 16) }}</text>
       </view>
     </view>
   </view>
@@ -84,8 +84,25 @@ onLoad((options: Record<string, string>) => {
 .stat-num { font-size: $fs-h2; font-weight: 700; color: $text-main; }
 .stat-label { margin-top: 6rpx; font-size: $fs-caption; color: $text-muted; }
 .list { padding: 0 $sp-3; }
-.row-item { display: flex; align-items: center; gap: $sp-2; padding: $sp-3 0; border-bottom: 1rpx solid $border-light; }
+/* 题目可能很长：主区必须可收缩（min-width:0），否则 nowrap 文本会把整行撑出屏幕 */
+.row-item { display: flex; align-items: flex-start; gap: $sp-2; padding: $sp-3 0; border-bottom: 1rpx solid $border-light; }
 .row-item:last-child { border-bottom: 0; }
-.q { font-size: $fs-small; color: $text-main; }
-.meta { margin-top: 4rpx; font-size: $fs-caption; color: $text-muted; }
+.row-item .badge { flex-shrink: 0; margin-top: 2rpx; }
+.li-main { flex: 1; min-width: 0; }
+/* 题目与元信息一律换行显示，不再单行省略——题干被截断就没法核对答案了 */
+.q {
+  font-size: $fs-small;
+  line-height: 1.5;
+  color: $text-main;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+.meta {
+  margin-top: 4rpx;
+  font-size: $fs-caption;
+  color: $text-muted;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+.time { flex-shrink: 0; margin-top: 2rpx; }
 </style>

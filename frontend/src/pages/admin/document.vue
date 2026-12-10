@@ -1,6 +1,8 @@
 <!--
-  后台文档详情（管理界面内子页）：展示文档归属、解析状态与知识点清单。
-  仅从全站后台列表进入；密钥取自内存会话，不落 URL/本地缓存。
+  后台文档详情（管理界面内子页）：文档归属、解析状态、内容统计与知识点清单。
+
+  仅从全站后台列表进入；密钥取自内存会话，不落 URL / 本地缓存。
+  页面结构：面包屑 → 基本信息 → 内容统计 → 原图预览 → 知识点清单。
 -->
 <script setup lang="ts">
 import { ref, computed } from 'vue'
@@ -9,11 +11,17 @@ import { adminApi } from '../../api'
 import { BASE_URL } from '../../api/config'
 import { getAdminKey } from '../../utils/adminSession'
 import { fileSize, pageRange, fromNow, unitOfFormat } from '../../utils/format'
+import { docStatusMeta, fileFormatMeta, formatCount } from '../../utils/adminFormat'
+import AdminShell from '../../components/AdminShell/AdminShell.vue'
+import AdminSection from '../../components/AdminSection/AdminSection.vue'
+import AdminState from '../../components/AdminState/AdminState.vue'
+import AdminTag from '../../components/AdminTag/AdminTag.vue'
 import type { AdminDocumentDetail } from '../../types/api'
 
 const detail = ref<AdminDocumentDetail | null>(null)
 const loading = ref(true)
 const errorText = ref('')
+const docId = ref(0)
 
 /** 图片类文档的原图地址：后端只给相对路径，小程序端需补全域名。 */
 const imageSrc = computed(() => {
@@ -23,6 +31,13 @@ const imageSrc = computed(() => {
   const origin = BASE_URL.match(/^https?:\/\/[^/]+/i)
   return origin ? origin[0] + url : url
 })
+
+/** 面包屑：交代来源，返回时不迷路。 */
+const crumbs = computed(() => [
+  { label: '全站后台', action: backToAdmin },
+  { label: '文档' },
+  { label: docId.value ? `#${docId.value}` : '详情' }
+])
 
 /** 点击原图：走系统图片查看器，可缩放/保存。 */
 function openImage(): void {
@@ -43,6 +58,7 @@ async function load(id: number): Promise<void> {
     return
   }
   loading.value = true
+  errorText.value = ''
   try {
     detail.value = await adminApi.documentDetail(getAdminKey(), id)
   } catch (e) {
@@ -67,105 +83,121 @@ onLoad((options: Record<string, string>) => {
     loading.value = false
     return
   }
-  void load(parseId(options.id))
+  docId.value = parseId(options.id)
+  void load(docId.value)
 })
 </script>
 
 <template>
-  <view class="page stack">
-    <view class="head row between">
-      <text class="section-action" @tap="backToAdmin">‹ 返回后台</text>
-      <text class="title">文档详情</text>
-      <text class="t-caption t-muted">全站数据</text>
-    </view>
-
-    <view v-if="loading" class="card t-caption t-muted">正在加载…</view>
-    <view v-else-if="errorText" class="card t-caption t-muted">{{ errorText }}</view>
+  <admin-shell
+    title="文档详情"
+    back-text="返回列表"
+    :crumbs="crumbs"
+    @back="backToAdmin"
+  >
+    <admin-state v-if="loading" state="loading" :rows="4" />
+    <admin-state
+      v-else-if="errorText"
+      state="error"
+      :title="errorText"
+      desc="可能已被删除，或当前密钥已失效"
+      action-text="重试"
+      @action="load(docId)"
+    />
 
     <template v-else-if="detail">
-      <view class="card">
-        <view class="doc-title">{{ detail.filename }}</view>
-        <view class="tags">
-          <text class="tag">{{ detail.status }}</text>
-          <text class="tag">{{ detail.file_format || 'pdf' }}</text>
-          <text v-if="detail.deleted" class="tag tag-bad">已删除</text>
+      <!-- 基本信息 -->
+      <admin-section title="基本信息">
+        <view class="adm-hero-title">{{ detail.filename }}</view>
+        <view class="adm-tags" style="margin-top: 16rpx">
+          <admin-tag :text="docStatusMeta(detail.status).text" :tone="docStatusMeta(detail.status).tone" />
+          <admin-tag :text="fileFormatMeta(detail.file_format).text" tone="neutral" />
+          <admin-tag v-if="detail.deleted" text="已删除" tone="danger" />
         </view>
-        <view class="meta">
-          <view class="meta-row"><text class="meta-k">所属用户</text><text class="meta-v">{{ detail.owner }}</text></view>
-          <view class="meta-row"><text class="meta-k">所属课程</text><text class="meta-v">{{ detail.course_name }}</text></view>
-          <view class="meta-row"><text class="meta-k">页数 / 大小</text><text class="meta-v">{{ detail.page_count ? pageRange(1, detail.page_count, unitOfFormat(detail.file_format)) : '—' }} · {{ fileSize(detail.file_size) }}</text></view>
-          <view class="meta-row"><text class="meta-k">上传时间</text><text class="meta-v">{{ fromNow(detail.created_at) }}</text></view>
+
+        <view v-if="detail.error_message" class="adm-note is-error">
+          解析失败：{{ detail.error_message }}
         </view>
-        <view v-if="detail.error_message" class="error-box">解析失败：{{ detail.error_message }}</view>
-        <view v-if="detail.summary" class="summary">{{ detail.summary }}</view>
-      </view>
+
+        <view class="adm-meta">
+          <view class="adm-meta-row">
+            <text class="adm-meta-k">所属用户</text>
+            <text class="adm-meta-v">{{ detail.owner }}</text>
+          </view>
+          <view class="adm-meta-row">
+            <text class="adm-meta-k">所属课程</text>
+            <text class="adm-meta-v">{{ detail.course_name }}</text>
+          </view>
+          <view class="adm-meta-row">
+            <text class="adm-meta-k">篇幅 / 大小</text>
+            <text class="adm-meta-v">
+              {{ detail.page_count ? pageRange(1, detail.page_count, unitOfFormat(detail.file_format)) : '—' }} · {{ fileSize(detail.file_size) }}
+            </text>
+          </view>
+          <view class="adm-meta-row">
+            <text class="adm-meta-k">上传时间</text>
+            <text class="adm-meta-v">{{ fromNow(detail.created_at) || '—' }}</text>
+          </view>
+        </view>
+
+        <view v-if="detail.summary" class="adm-note">{{ detail.summary }}</view>
+      </admin-section>
+
+      <!-- 内容统计 -->
+      <admin-section title="内容统计" sub="由本文档解析产出">
+        <view class="adm-plain-grid">
+          <view class="adm-plain">
+            <text class="adm-plain-num">{{ formatCount(detail.knowledge_points.length) }}</text>
+            <text class="adm-plain-label">知识点</text>
+          </view>
+          <view class="adm-plain">
+            <text class="adm-plain-num">{{ formatCount(detail.question_total) }}</text>
+            <text class="adm-plain-label">题目</text>
+          </view>
+          <view class="adm-plain">
+            <text class="adm-plain-num">{{ formatCount(detail.answer_total) }}</text>
+            <text class="adm-plain-label">答题记录</text>
+          </view>
+        </view>
+      </admin-section>
 
       <!-- 图片类文档：直接展示缩略图，可点击查看大图 -->
-      <view v-if="imageSrc" class="card">
-        <view class="section-head">
-          <text class="section-title">原图预览</text>
-          <text class="t-caption t-muted">点击可查看大图</text>
-        </view>
-        <image class="preview" :src="imageSrc" mode="widthFix" @tap="openImage" />
-      </view>
+      <admin-section v-if="imageSrc" title="原图预览" sub="点击可查看大图">
+        <image class="adm-preview" :src="imageSrc" mode="widthFix" @tap="openImage" />
+      </admin-section>
 
-      <view class="card">
-        <view class="section-head">
-          <text class="section-title">内容统计</text>
-        </view>
-        <view class="grid-3">
-          <view class="stat"><text class="stat-num">{{ detail.knowledge_points.length }}</text><text class="stat-label">知识点</text></view>
-          <view class="stat"><text class="stat-num">{{ detail.question_total }}</text><text class="stat-label">题目</text></view>
-          <view class="stat"><text class="stat-num">{{ detail.answer_total }}</text><text class="stat-label">答题记录</text></view>
-        </view>
-      </view>
-
-      <view class="card">
-        <view class="section-head">
-          <text class="section-title">知识点</text>
-          <text class="t-caption t-muted">按页码排序</text>
-        </view>
-        <view v-if="!detail.knowledge_points.length" class="empty">暂无知识点</view>
-        <view v-for="kp in detail.knowledge_points" :key="kp.id" class="kp-item">
-          <view class="kp-main">
-            <view class="name ellipsis">{{ kp.title }}</view>
-            <view class="t-caption t-muted">{{ pageRange(kp.page_start, kp.page_end) }}</view>
-          </view>
-          <view class="kp-nums">
-            <text class="tag">{{ kp.questions }} 题</text>
-            <text class="tag">{{ kp.answers }} 答</text>
+      <!-- 知识点清单 -->
+      <admin-section title="知识点" :count="detail.knowledge_points.length" sub="按来源位置排序">
+        <admin-state
+          v-if="!detail.knowledge_points.length"
+          state="empty"
+          title="暂无知识点"
+          desc="该文档尚未解析出知识点，或解析失败"
+        />
+        <view v-else class="adm-rows">
+          <view v-for="kp in detail.knowledge_points" :key="kp.id" class="adm-row">
+            <view class="adm-row-main">
+              <view class="adm-row-title">
+                <text class="adm-row-title-text">{{ kp.title }}</text>
+                <text class="adm-row-id">#{{ kp.id }}</text>
+              </view>
+              <view class="adm-row-metrics">
+                <text class="adm-metric">{{ pageRange(kp.page_start, kp.page_end, unitOfFormat(detail.file_format)) || '—' }}</text>
+                <text class="adm-metric"><text class="adm-metric-num">{{ kp.questions }}</text>题</text>
+                <text class="adm-metric"><text class="adm-metric-num">{{ kp.answers }}</text>作答</text>
+              </view>
+            </view>
           </view>
         </view>
-      </view>
+      </admin-section>
     </template>
-  </view>
+  </admin-shell>
 </template>
 
 <style scoped lang="scss">
-.head { padding: 4rpx 4rpx 0; }
-.title { font-size: $fs-title; font-weight: 600; color: $text-main; }
-
-.doc-title { font-size: $fs-body; font-weight: 600; color: $text-main; word-break: break-all; }
-.tags { display: flex; gap: $sp-2; margin-top: $sp-2; }
-.tag { padding: 2rpx 12rpx; border-radius: $radius-pill; background: $primary-lighter; color: $primary; font-size: $fs-caption; }
-.tag-bad { background: $danger-light; color: $danger; }
-
-.meta { margin-top: $sp-3; border-top: 1rpx solid $border-light; }
-.meta-row { display: flex; justify-content: space-between; padding: 12rpx 0; border-bottom: 1rpx solid $border-light; }
-.meta-k { color: $text-muted; font-size: $fs-caption; }
-.meta-v { color: $text-main; font-size: $fs-small; text-align: right; }
-
-.error-box { margin-top: $sp-3; padding: $sp-2; border-radius: $radius-sm; background: $danger-light; color: $danger; font-size: $fs-caption; }
-.summary { margin-top: $sp-3; color: $text-muted; font-size: $fs-caption; line-height: 1.6; }
-.preview { width: 100%; border-radius: $radius-sm; background: $bg-muted; }
-
-.grid-3 { display: flex; gap: $sp-2; }
-.stat { flex: 1; display: flex; flex-direction: column; align-items: center; padding: $sp-3 0; border-radius: $radius-sm; background: $bg-muted; }
-.stat-num { font-size: $fs-title; font-weight: 600; color: $text-main; }
-.stat-label { margin-top: 4rpx; font-size: $fs-caption; color: $text-muted; }
-
-.kp-item { display: flex; align-items: center; justify-content: space-between; padding: 14rpx 0; border-bottom: 1rpx solid $border-light; }
-.kp-main { flex: 1; min-width: 0; }
-.name { font-size: $fs-small; color: $text-main; font-weight: 500; }
-.kp-nums { display: flex; gap: $sp-1; margin-left: $sp-2; }
+.adm-preview {
+  width: 100%;
+  border-radius: $radius-sm;
+  background: $bg-muted;
+}
 </style>

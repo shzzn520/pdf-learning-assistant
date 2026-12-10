@@ -26,6 +26,8 @@ class ErrorCode:
     CHAT_NOT_FOUND = 1014    # 会话不存在
     NOT_FRIENDS = 1015       # 对方不是好友，不能聊天
     IMAGE_REJECTED = 1016    # 图片内容不符合学习资料规范
+    BAD_CREDENTIALS = 1017   # 账号或密码错误（不区分账号是否存在，防枚举）
+    USERNAME_TAKEN = 1018    # 昵称已被注册
     INTERNAL = 1500          # 未预期异常（不泄露堆栈）
 
 

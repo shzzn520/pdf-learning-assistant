@@ -12,6 +12,12 @@ import { computed, onUnmounted, ref } from 'vue'
 import { onHide, onLoad, onShow } from '@dcloudio/uni-app'
 import { chatApi } from '../../api/index'
 import { parseUTC } from '../../utils/format'
+import {
+  EMOJI_GROUPS,
+  RECENT_EMOJI_KEY,
+  RECENT_EMOJI_MAX,
+  isBigEmoji
+} from '../../utils/emoji'
 import type { ChatMessage, ChatPeer } from '../../types/api'
 
 const peer = ref<ChatPeer>({ user_id: 0, nickname: '好友', avatar_url: null })
@@ -22,12 +28,114 @@ const sending = ref(false)
 const loading = ref(true)
 const errorText = ref('')
 
+/** 与后端 chat_service.MAX_CONTENT_LENGTH 保持一致 */
+const MAX_LEN = 500
+
+/** ---------- 表情面板 ---------- */
+const showEmoji = ref(false)
+const activeGroup = ref('smile')
+const recentEmojis = ref<string[]>([])
+/** 输入框光标位置：点表情时插在光标处而不是无脑追加到末尾 */
+const cursorPos = ref(0)
+/** 每行 8 个，保证最后一行的表情不会因为 flex-wrap 被挤到中间 */
+const EMOJI_COLS = 8
+
 let timer: ReturnType<typeof setInterval> | null = null
 let scrollTo = ref('')
 let fetching = false
 
 /** 按时间升序展示：自己靠右，对方靠左 */
 const sorted = computed(() => messages.value)
+
+/** 面板分组：有「最近使用」时插到最前面 */
+const emojiGroups = computed(() => {
+  if (!recentEmojis.value.length) return EMOJI_GROUPS
+  return [{ key: 'recent', label: '最近', emojis: recentEmojis.value }, ...EMOJI_GROUPS]
+})
+
+const currentEmojis = computed(
+  () => emojiGroups.value.find((g) => g.key === activeGroup.value)?.emojis || []
+)
+
+/** 把当前分组按 8 个一行切好，渲染时不用算 flex-wrap */
+const emojiRows = computed(() => {
+  const list = currentEmojis.value
+  const rows: string[][] = []
+  for (let i = 0; i < list.length; i += EMOJI_COLS) {
+    rows.push(list.slice(i, i + EMOJI_COLS))
+  }
+  return rows
+})
+
+/** 读取本地保存的最近使用表情（存储不可用时静默降级，不影响聊天） */
+function loadRecentEmojis(): void {
+  try {
+    const saved = uni.getStorageSync(RECENT_EMOJI_KEY)
+    if (Array.isArray(saved)) {
+      recentEmojis.value = saved
+        .filter((x): x is string => typeof x === 'string' && !!x)
+        .slice(0, RECENT_EMOJI_MAX)
+    }
+  } catch (e) {
+    /* 存储不可用：最近使用留空即可 */
+  }
+}
+
+function pushRecentEmoji(emoji: string): void {
+  recentEmojis.value = [emoji, ...recentEmojis.value.filter((e) => e !== emoji)].slice(
+    0,
+    RECENT_EMOJI_MAX
+  )
+  try {
+    uni.setStorageSync(RECENT_EMOJI_KEY, recentEmojis.value)
+  } catch (e) {
+    /* 写不进去只影响下次排序 */
+  }
+}
+
+function onInput(e: { detail: { value: string; cursor?: number } }): void {
+  draft.value = e.detail.value
+  cursorPos.value = typeof e.detail.cursor === 'number' ? e.detail.cursor : e.detail.value.length
+}
+
+/** 在光标处插入表情；超长时提示而不是静默截断 */
+function pickEmoji(emoji: string): void {
+  const pos = Math.max(0, Math.min(cursorPos.value, draft.value.length))
+  const next = draft.value.slice(0, pos) + emoji + draft.value.slice(pos)
+  // 后端按码点计数，这里同样按码点判断，避免组合表情被算成多个字
+  if (Array.from(next).length > MAX_LEN) {
+    uni.showToast({ title: `消息最长 ${MAX_LEN} 字`, icon: 'none' })
+    return
+  }
+  draft.value = next
+  cursorPos.value = pos + emoji.length
+  pushRecentEmoji(emoji)
+}
+
+/** 打开面板时收起系统键盘，两者共用底部空间 */
+function toggleEmoji(): void {
+  showEmoji.value = !showEmoji.value
+  if (showEmoji.value) {
+    try {
+      uni.hideKeyboard()
+    } catch (e) {
+      /* 部分平台不支持主动收起键盘，忽略即可 */
+    }
+  }
+}
+
+/** 用户重新点输入框说明想打字，关掉表情面板把空间还给键盘 */
+function onInputFocus(): void {
+  if (showEmoji.value) showEmoji.value = false
+}
+
+/**
+ * 点击输入框的兜底：H5 下打开面板时只是收起键盘、input 仍持有焦点，
+ * 再次点击不会再触发 focus，只靠 @focus 面板就不会收起，所以补一个点击事件。
+ */
+function onInputTap(): void {
+  if (showEmoji.value) showEmoji.value = false
+}
 
 /**
  * 消息时间展示：后端返回的是不带时区的 UTC 字符串（如 2026-12-07T06:46:00）。
@@ -74,6 +182,7 @@ async function send(): Promise<void> {
     const saved = await chatApi.send(peer.value.user_id, text)
     messages.value.push(saved)
     draft.value = ''
+    cursorPos.value = 0
     scrollToBottom()
   } catch (e) {
     errorText.value = '发送失败，请重试'
@@ -83,6 +192,7 @@ async function send(): Promise<void> {
 }
 
 onLoad(async (options) => {
+  loadRecentEmojis()
   const peerId = Number(options?.peerId || 0)
   if (!peerId) {
     errorText.value = '缺少会话参数'
@@ -159,7 +269,7 @@ onUnmounted(() => {
           {{ (peer.nickname || '?').slice(0, 1) }}
         </view>
         <view class="bubble-wrap">
-          <view class="bubble">{{ item.content }}</view>
+          <view class="bubble" :class="{ 'big-emoji': isBigEmoji(item.content) }">{{ item.content }}</view>
           <view class="msg-time">
             {{ formatTime(item.created_at) }}
             <!-- 仅自己发出的消息显示已读状态；字段缺失按未读处理 -->
@@ -178,21 +288,55 @@ onUnmounted(() => {
 
     <!-- 输入区 -->
     <view class="input-bar">
-      <input
-        class="msg-input"
-        :value="draft"
-        placeholder="说点什么…"
-        placeholder-class="ph"
-        :maxlength="500"
-        confirm-type="send"
-        @input="draft = $event.detail.value"
-        @confirm="send"
-      />
+      <view
+        class="emoji-btn"
+        :class="{ active: showEmoji }"
+        @tap="toggleEmoji"
+      >😊</view>
+      <view class="input-wrap" @tap="onInputTap">
+        <input
+          class="msg-input"
+          :value="draft"
+          placeholder="说点什么…"
+          placeholder-class="ph"
+          :maxlength="MAX_LEN"
+          confirm-type="send"
+          @input="onInput"
+          @focus="onInputFocus"
+          @confirm="send"
+        />
+      </view>
       <view
         class="send-btn"
         :class="{ disabled: sending || !draft.trim() }"
         @tap="send"
       >{{ sending ? '发送中' : '发送' }}</view>
+    </view>
+
+    <!-- 表情面板：分组 tab + 8 列网格 -->
+    <view v-if="showEmoji" class="emoji-panel">
+      <!-- 分组用 flex-wrap 而不是横向 scroll：宽度不够时换行显示，
+           不要出现最后一个 tab 被容器右边缘切掉半个字的情况 -->
+      <view class="emoji-tabs">
+        <view
+          v-for="g in emojiGroups"
+          :key="g.key"
+          class="emoji-tab"
+          :class="{ active: g.key === activeGroup }"
+          @tap="activeGroup = g.key"
+        >{{ g.label }}</view>
+      </view>
+
+      <scroll-view class="emoji-grid" scroll-y :show-scrollbar="false">
+        <view v-for="(row, ri) in emojiRows" :key="ri" class="emoji-row">
+          <view
+            v-for="(emoji, ci) in row"
+            :key="ci"
+            class="emoji-cell"
+            @tap="pickEmoji(emoji)"
+          >{{ emoji }}</view>
+        </view>
+      </scroll-view>
     </view>
   </view>
 </template>
@@ -249,6 +393,19 @@ onUnmounted(() => {
   color: #ffffff;
   border-color: $primary;
 }
+/* 纯表情消息：去掉气泡底色并放大，像微信一样「表情单独发」 */
+.bubble.big-emoji {
+  padding: 4rpx 8rpx;
+  font-size: 72rpx;
+  line-height: 1.25;
+  background: transparent;
+  border-color: transparent;
+}
+.msg-row.mine .bubble.big-emoji {
+  background: transparent;
+  border-color: transparent;
+  color: inherit;
+}
 
 .msg-time {
   margin-top: 8rpx;
@@ -293,10 +450,20 @@ onUnmounted(() => {
   border-top: 1rpx solid $border-light;
 }
 
+/* 外层包一层是为了接住「点输入框」事件：input 自身在 H5 下可能不冒泡 click */
+.input-wrap {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
 .msg-input {
   flex: 1;
+  width: 100%;
   height: 80rpx;
   padding: 0 24rpx;
+  box-sizing: border-box;
   border-radius: $radius-pill;
   background: $bg-muted;
   font-size: 28rpx;
@@ -317,5 +484,75 @@ onUnmounted(() => {
 .send-btn.disabled {
   background: $bg-muted;
   color: $text-muted;
+}
+
+/* ---------- 表情按钮与面板 ---------- */
+.emoji-btn {
+  flex-shrink: 0;
+  width: 80rpx;
+  height: 80rpx;
+  border-radius: $radius-pill;
+  background: $bg-muted;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 40rpx;
+  line-height: 1;
+}
+.emoji-btn.active {
+  background: $primary-light;
+}
+
+.emoji-panel {
+  flex-shrink: 0;
+  background: $bg-card;
+  border-top: 1rpx solid $border-light;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+.emoji-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12rpx;
+  padding: 12rpx 16rpx;
+  border-bottom: 1rpx solid $border-light;
+}
+.emoji-tab {
+  flex-shrink: 0;
+  height: 60rpx;
+  line-height: 60rpx;
+  padding: 0 26rpx;
+  border-radius: $radius-pill;
+  background: $bg-muted;
+  color: $text-secondary;
+  font-size: 26rpx;
+}
+.emoji-tab.active {
+  background: $primary;
+  color: #ffffff;
+}
+
+.emoji-grid {
+  height: 420rpx;
+  padding: 8rpx 12rpx 16rpx;
+  box-sizing: border-box;
+}
+.emoji-row {
+  display: flex;
+}
+/* 单元格高度取 $touch-min 的触控标准，横向 8 等分 */
+.emoji-cell {
+  flex: 1;
+  height: 88rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 44rpx;
+  line-height: 1;
+}
+.emoji-cell:active {
+  background: $bg-muted;
+  border-radius: $radius-sm;
 }
 </style>

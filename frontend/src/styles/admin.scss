@@ -1,0 +1,987 @@
+/* ==========================================================================
+   管理后台设计层（Admin Console Layer）
+   --------------------------------------------------------------------------
+   作用域：仅 `.adm-*` 前缀类，供 pages/admin/* 与 components/Admin* 使用。
+   令牌全部复用 uni.scss，不改任何用户端页面的视觉。
+
+   设计取向：在同一套靛蓝 / 紫罗兰品牌语言上做「控制台化」——
+   · 层级更明确：粘性顶栏 → 主导航 → 二级实体 → 工具条 → 列表 → 分页
+   · 密度更高：行式数据列表 + 等宽数字 + 语义徽标，一屏能扫更多条
+   · 反馈更完整：骨架屏 / 错误重试 / 空态 / 危险确认 / 加载禁用 / 滚动定位
+   · 操作更安全：破坏性操作统一走确认抽屉，列出影响范围，高危项需二次勾选
+   ========================================================================== */
+
+/* ---------- 页面骨架 ---------- */
+/* 覆盖 .page 的内边距：顶栏需要通栏粘性，内容区自带内边距 */
+.page.adm-root {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  padding-bottom: 0;
+}
+
+/* 粘性头部：顶栏 + 主导航 + 二级实体条同属一个吸顶块，避免多个 sticky 互相遮挡 */
+.adm-sticky {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  background: $bg-card;
+  border-bottom: 1rpx solid $border-light;
+  box-shadow: 0 4rpx 20rpx rgba(30, 27, 75, 0.05);
+}
+
+.adm-bar {
+  display: flex;
+  align-items: center;
+  gap: $sp-2;
+  min-height: 100rpx;
+  padding: 0 $sp-3;
+}
+.adm-bar-back {
+  display: flex;
+  align-items: center;
+  gap: 4rpx;
+  height: 72rpx;
+  padding-right: $sp-1;
+  color: $primary;
+  font-size: $fs-small;
+  font-weight: 600;
+  flex: none;
+}
+.adm-bar-back:active { opacity: 0.6; }
+.adm-bar-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.adm-bar-title {
+  font-size: $fs-title;
+  font-weight: 700;
+  color: $text-main;
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.adm-bar-sub { font-size: $fs-caption; color: $text-muted; line-height: 1.35; }
+.adm-bar-actions { flex: none; display: flex; align-items: center; gap: $sp-1; }
+/* 插槽内容分组：小程序端多根节点的具名插槽会被编译器包一层块级 view，
+   这层包裹必须自身也是 flex 行，否则按钮会被挤成上下两行（H5 无此问题）。 */
+.adm-bar-act-group { display: flex; align-items: center; gap: $sp-1; }
+.adm-bar-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6rpx;
+  min-width: 72rpx;
+  height: 72rpx;
+  padding: 0 $sp-2;
+  border-radius: $radius-sm;
+  color: $text-secondary;
+  font-size: $fs-small;
+  font-weight: 600;
+  transition: background-color $dur-fast $ease-out, opacity $dur-instant $ease-out;
+}
+.adm-bar-btn:active { background: $bg-muted; }
+.adm-bar-btn.is-danger { color: $danger; }
+.adm-bar-btn.is-disabled { opacity: 0.4; }
+
+/* 面包屑：详情页交代「从哪来」，返回时不迷路 */
+.adm-crumbs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8rpx;
+  padding: $sp-2 $sp-3 0;
+  font-size: $fs-caption;
+  color: $text-muted;
+}
+.adm-crumb.is-link { color: $primary; font-weight: 600; }
+.adm-crumb-sep { color: $text-faint; }
+
+.adm-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: $sp-3;
+  padding: $sp-3;
+  padding-bottom: calc(#{$sp-6} + env(safe-area-inset-bottom));
+}
+
+/* ---------- 主导航（一级域） ---------- */
+.adm-nav {
+  display: flex;
+  gap: $sp-1;
+  padding: 0 $sp-3 $sp-2;
+}
+.adm-nav-item {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6rpx;
+  height: 76rpx;
+  border-radius: $radius-pill;
+  font-size: $fs-small;
+  font-weight: 600;
+  color: $text-secondary;
+  transition: background-color $dur-fast $ease-out, color $dur-fast $ease-out,
+    transform $dur-instant $ease-out;
+}
+.adm-nav-item:active { transform: scale(0.96); background: $bg-muted; }
+.adm-nav-item.is-active {
+  background: $primary;
+  color: $text-inverse;
+  box-shadow: 0 6rpx 16rpx rgba(79, 70, 229, 0.24);
+}
+
+/* ---------- 二级实体条（横向滚动） ---------- */
+.adm-entities {
+  white-space: nowrap;
+  padding: 0 $sp-3 $sp-2;
+}
+/* 隐藏横向滚动条：::-webkit-scrollbar 只在 H5 生效，
+   WXSS 不支持该伪元素（会报编译告警），小程序端改用 scroll-view 自带的 show-scrollbar=false。 */
+/* #ifdef H5 */
+.adm-entities::-webkit-scrollbar { display: none; width: 0; height: 0; }
+/* #endif */
+.adm-entity {
+  display: inline-flex;
+  align-items: center;
+  gap: 8rpx;
+  height: 68rpx;
+  padding: 0 $sp-3;
+  margin-right: $sp-2;
+  border-radius: $radius-pill;
+  border: 2rpx solid $border;
+  background: $bg-card;
+  color: $text-secondary;
+  font-size: $fs-small;
+  font-weight: 600;
+  box-sizing: border-box;
+  transition: border-color $dur-fast $ease-out, background-color $dur-fast $ease-out,
+    color $dur-fast $ease-out, transform $dur-instant $ease-out;
+}
+.adm-entity:active { transform: scale(0.96); }
+.adm-entity.is-active {
+  border-color: $primary;
+  background: $primary-lighter;
+  color: $primary;
+}
+.adm-entity-count {
+  font-size: $fs-caption;
+  color: $text-faint;
+  font-variant-numeric: tabular-nums;
+}
+.adm-entity.is-active .adm-entity-count { color: $primary; }
+
+/* ---------- 区块 ---------- */
+.adm-section {
+  background: $bg-card;
+  border: 1rpx solid $border-light;
+  border-radius: $radius-lg;
+  box-shadow: $shadow-card;
+  overflow: hidden;
+}
+.adm-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: $sp-2;
+  padding: $sp-3 28rpx $sp-2;
+}
+.adm-section-heading { display: flex; align-items: baseline; gap: $sp-2; min-width: 0; }
+.adm-section-title {
+  font-size: $fs-title;
+  font-weight: 700;
+  color: $text-main;
+  letter-spacing: -0.5rpx;
+}
+.adm-section-count {
+  font-size: $fs-caption;
+  font-weight: 600;
+  color: $text-muted;
+  font-variant-numeric: tabular-nums;
+}
+.adm-section-sub { font-size: $fs-caption; color: $text-muted; }
+.adm-section-actions { flex: none; display: flex; align-items: center; gap: $sp-1; }
+.adm-section-body { padding: 0 28rpx $sp-4; }
+
+/* ---------- 工具条：搜索 + 筛选 ---------- */
+.adm-toolbar {
+  display: flex;
+  align-items: center;
+  gap: $sp-2;
+  padding: $sp-1 0 $sp-2;
+}
+.adm-search {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: $sp-2;
+  height: 80rpx;
+  padding: 0 $sp-3;
+  border-radius: $radius-pill;
+  background: $bg-page;
+  border: 2rpx solid $border;
+  box-sizing: border-box;
+  transition: border-color $dur-fast ease, background-color $dur-fast ease;
+}
+.adm-search:focus-within { border-color: $primary; background: $bg-card; }
+.adm-search-input { flex: 1; min-width: 0; height: 100%; font-size: $fs-small; color: $text-main; }
+.adm-search-ph { color: $text-faint; }
+
+/* 互动审核：用户 / 会话 ID 精确检索 */
+.adm-id-filters { display: flex; gap: $sp-2; padding-bottom: $sp-2; }
+.adm-id-input {
+  flex: 1;
+  min-width: 0;
+  height: 72rpx;
+  padding: 0 $sp-3;
+  box-sizing: border-box;
+  border-radius: $radius-sm;
+  border: 2rpx solid $border;
+  background: $bg-card;
+  font-size: $fs-caption;
+  color: $text-main;
+}
+.adm-msg-quote {
+  margin-top: 8rpx;
+  padding: 10rpx 14rpx;
+  border-left: 6rpx solid $primary-light;
+  border-radius: 0 $radius-sm $radius-sm 0;
+  background: $bg-muted;
+  font-size: $fs-caption;
+  color: $text-secondary;
+  line-height: 1.55;
+  word-break: break-all;
+}
+
+.adm-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: $sp-2;
+  padding-bottom: $sp-2;
+}
+.adm-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6rpx;
+  height: 64rpx;
+  padding: 0 $sp-3;
+  border-radius: $radius-pill;
+  border: 2rpx solid $border;
+  background: $bg-card;
+  color: $text-secondary;
+  font-size: $fs-caption;
+  font-weight: 600;
+  box-sizing: border-box;
+  transition: border-color $dur-fast $ease-out, background-color $dur-fast $ease-out,
+    color $dur-fast $ease-out, transform $dur-instant $ease-out;
+}
+.adm-chip:active { transform: scale(0.96); }
+.adm-chip.is-active { border-color: $primary; background: $primary-lighter; color: $primary; }
+.adm-chip.is-ok.is-active { border-color: $success; background: $success-light; color: $success; }
+.adm-chip.is-bad.is-active { border-color: $danger; background: $danger-light; color: $danger; }
+.adm-chip-count { font-variant-numeric: tabular-nums; opacity: 0.8; }
+
+/* 已生效的筛选条件：让「当前看到的是什么数据」始终可见，并给一键清除 */
+.adm-active-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: $sp-2;
+  padding: 12rpx $sp-3;
+  margin-bottom: $sp-2;
+  border-radius: $radius-sm;
+  background: $primary-lighter;
+  color: $primary;
+  font-size: $fs-caption;
+}
+.adm-active-clear { font-weight: 700; flex: none; }
+
+.adm-result {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: $sp-2;
+  padding-bottom: $sp-1;
+  font-size: $fs-caption;
+  color: $text-muted;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- 数据行 ---------- */
+.adm-rows { display: flex; flex-direction: column; }
+.adm-row {
+  display: flex;
+  align-items: center;
+  gap: $sp-2;
+  padding: 22rpx 0;
+  border-top: 1rpx solid $border-light;
+  transition: background-color $dur-instant ease;
+}
+/* 可下钻的行：整行响应 + 负外边距让按压底色延伸到卡片边缘 */
+.adm-row.is-tappable {
+  cursor: pointer;
+  margin: 0 -16rpx;
+  padding: 22rpx 16rpx;
+}
+.adm-row.is-tappable:active { background: $primary-lighter; }
+.adm-row.is-selected { background: $primary-lighter; }
+.adm-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6rpx; }
+.adm-row-title {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+  font-size: $fs-body-sm;
+  font-weight: 600;
+  color: $text-main;
+}
+.adm-row-title-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.adm-row-id {
+  flex: none;
+  font-size: $fs-caption;
+  font-weight: 500;
+  color: $text-faint;
+  font-variant-numeric: tabular-nums;
+}
+.adm-row-sub {
+  font-size: $fs-caption;
+  color: $text-muted;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.adm-row-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4rpx 20rpx;
+  font-size: $fs-caption;
+  color: $text-secondary;
+}
+.adm-metric { display: inline-flex; align-items: baseline; gap: 4rpx; }
+.adm-metric-num {
+  font-weight: 700;
+  color: $text-main;
+  font-variant-numeric: tabular-nums;
+}
+.adm-row-side { flex: none; display: flex; align-items: center; gap: 4rpx; }
+.adm-chev { flex: none; color: $text-faint; }
+
+/* 行内操作：触控目标 ≥88rpx，与设计系统一致 */
+.adm-act {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6rpx;
+  min-width: 88rpx;
+  height: 88rpx;
+  padding: 0 $sp-2;
+  border-radius: $radius-sm;
+  font-size: $fs-caption;
+  font-weight: 600;
+  color: $primary;
+  transition: background-color $dur-fast $ease-out, transform $dur-instant $ease-out;
+}
+.adm-act:active { background: $bg-muted; transform: scale(0.94); }
+.adm-act.is-danger { color: $danger; }
+.adm-act.is-warn { color: $warning; }
+.adm-act.is-ok { color: $success; }
+.adm-act.is-disabled { opacity: 0.4; }
+
+/* 语义徽标（复用全局 .badge 的色板，这里只补布局） */
+.adm-tags { display: flex; flex-wrap: wrap; gap: 8rpx; }
+.adm-tag-ok { background: $success-light; color: $success; }
+.adm-tag-bad { background: $danger-light; color: $danger; }
+.adm-tag-warn { background: $warning-light; color: $warning; }
+.adm-tag-ai { background: $accent-light; color: $accent; }
+
+/* ---------- 概览：可下钻的指标卡 ---------- */
+.adm-drill {
+  cursor: pointer;
+  transition: transform $dur-instant $ease-out, box-shadow $dur-base $ease-out,
+    border-color $dur-fast $ease-out;
+}
+.adm-drill:active { transform: scale(0.97); }
+.adm-drill.is-selected { border-color: $primary; box-shadow: 0 8rpx 22rpx rgba(79, 70, 229, 0.16); }
+.adm-drill-foot {
+  display: flex;
+  align-items: center;
+  gap: 4rpx;
+  margin-top: 8rpx;
+  font-size: $fs-caption;
+  color: $text-faint;
+}
+.adm-drill.is-selected .adm-drill-foot { color: $primary; }
+
+.adm-today {
+  display: flex;
+  gap: $sp-2;
+  padding-top: $sp-3;
+  margin-top: $sp-3;
+  border-top: 1rpx solid $border-light;
+}
+.adm-today-item {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4rpx;
+  padding: $sp-2 0;
+  border-radius: $radius-sm;
+  transition: background-color $dur-fast $ease-out, transform $dur-instant $ease-out;
+}
+.adm-today-item:active { background: $bg-muted; transform: scale(0.96); }
+.adm-today-num {
+  font-size: $fs-h2;
+  font-weight: 700;
+  color: $primary;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 只读指标：没有下钻目标，明确不给出「可点」的暗示 */
+.adm-plain-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: $sp-2; }
+.adm-plain {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4rpx;
+  padding: $sp-3 0;
+  border-radius: $radius-sm;
+  background: $bg-muted;
+}
+.adm-plain-num {
+  font-size: $fs-title;
+  font-weight: 700;
+  color: $text-main;
+  font-variant-numeric: tabular-nums;
+}
+.adm-plain-label { font-size: $fs-caption; color: $text-muted; }
+
+/* ---------- 打卡详情（列表行内展开：30 天逐日状态） ---------- */
+.adm-row.is-open { background: $primary-lighter; }
+.adm-checkin-panel {
+  display: flex;
+  flex-direction: column;
+  gap: $sp-2;
+  margin: 0 0 $sp-2;
+  padding: $sp-3;
+  border-radius: $radius-sm;
+  background: $bg-page;
+  border: 1rpx solid $border-light;
+}
+.adm-checkin-loading {
+  padding: $sp-2 0;
+  text-align: center;
+  font-size: $fs-caption;
+  color: $text-muted;
+}
+.adm-checkin-stats { display: flex; gap: $sp-2; }
+.adm-checkin-stat {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2rpx;
+  padding: $sp-2 0;
+  border-radius: $radius-sm;
+  background: $bg-card;
+}
+.adm-checkin-num {
+  font-size: $fs-title;
+  font-weight: 700;
+  color: $primary;
+  font-variant-numeric: tabular-nums;
+}
+.adm-checkin-label { font-size: $fs-caption; color: $text-muted; }
+.adm-checkin-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4rpx $sp-2;
+  font-size: $fs-caption;
+  color: $text-secondary;
+  font-variant-numeric: tabular-nums;
+}
+/* 10 列 × 3 行正好铺满 30 天，格内只放日号，月份由上方的区间说明交代 */
+.adm-checkin-grid {
+  display: grid;
+  grid-template-columns: repeat(10, 1fr);
+  gap: 8rpx;
+}
+.adm-checkin-cell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 52rpx;
+  border-radius: 8rpx;
+  background: $bg-card;
+  border: 1rpx solid $border-light;
+}
+.adm-checkin-cell.is-checked { background: $primary; border-color: $primary; }
+.adm-checkin-cell.is-checked .adm-checkin-cell-text { color: $text-inverse; }
+.adm-checkin-cell.is-today { border-color: $accent; border-width: 2rpx; }
+.adm-checkin-cell-text {
+  font-size: 20rpx;
+  line-height: 1;
+  color: $text-faint;
+  font-variant-numeric: tabular-nums;
+}
+/* 跨月那格改成「月/日」，字号收一档以放进同宽格子 */
+.adm-checkin-cell-text.is-month-first { font-size: 16rpx; }
+/* 本条打卡的具体时刻：主信息在左，相对时间靠右，避免和上方 meta 混在一起 */
+.adm-checkin-now {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+  padding: $sp-2 $sp-3;
+  border-radius: $radius-sm;
+  background: $primary-lighter;
+  color: $primary;
+}
+.adm-checkin-now-text {
+  font-size: $fs-body;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.adm-checkin-now-date {
+  margin-left: auto;
+  font-size: $fs-caption;
+  color: $text-muted;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+/* 最近 10 次打卡时刻 */
+.adm-checkin-times {
+  display: flex;
+  flex-direction: column;
+  gap: 2rpx;
+}
+.adm-checkin-times-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding-bottom: 4rpx;
+}
+.adm-checkin-times-title { font-size: $fs-caption; font-weight: 600; color: $text-secondary; }
+.adm-checkin-times-sub { font-size: $fs-caption; color: $text-faint; }
+.adm-checkin-time-row {
+  display: flex;
+  align-items: center;
+  gap: $sp-2;
+  padding: 8rpx $sp-2;
+  border-radius: 8rpx;
+  background: $bg-card;
+}
+.adm-checkin-time-date {
+  font-size: $fs-caption;
+  color: $text-secondary;
+  font-variant-numeric: tabular-nums;
+}
+.adm-checkin-time-clock {
+  font-size: $fs-body;
+  font-weight: 600;
+  color: $text-main;
+  font-variant-numeric: tabular-nums;
+}
+.adm-checkin-hint { font-size: $fs-caption; color: $text-faint; }
+
+/* ---------- 状态块：骨架 / 错误 / 空 ---------- */
+.adm-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: $sp-2;
+  padding: 72rpx $sp-3;
+  text-align: center;
+}
+.adm-state-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 96rpx;
+  height: 96rpx;
+  border-radius: $radius-pill;
+  background: $bg-muted;
+  color: $text-faint;
+}
+.adm-state-title { font-size: $fs-body; font-weight: 600; color: $text-main; }
+.adm-state-desc { font-size: $fs-caption; color: $text-muted; line-height: 1.6; max-width: 520rpx; }
+.adm-skel-row { padding: 22rpx 0; border-top: 1rpx solid $border-light; }
+.adm-skel-row .skeleton-line:last-child { margin-bottom: 0; }
+
+/* ---------- 分页：条数档位 + 翻页 + 跳页 ---------- */
+.adm-pager {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: $sp-2;
+  row-gap: $sp-2;
+  margin-top: $sp-2;
+  padding-top: $sp-3;
+  border-top: 1rpx solid $border-light;
+}
+.adm-pager-nav {
+  display: flex;
+  align-items: center;
+  gap: $sp-2;
+}
+.adm-pager-sizes,
+.adm-pager-jump {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+}
+.adm-pager-label {
+  font-size: $fs-caption;
+  color: $text-muted;
+}
+/* 每页条数档位：选中态用主色填充，与筛选 chip 区分（chip 有条数多、更重） */
+.adm-size-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 64rpx;
+  height: 56rpx;
+  padding: 0 12rpx;
+  border-radius: $radius-sm;
+  background: $bg-muted;
+  color: $text-secondary;
+  font-size: $fs-caption;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  transition: background-color $dur-fast $ease-out, color $dur-fast $ease-out;
+}
+.adm-size-chip.is-active {
+  background: $primary;
+  color: $text-inverse;
+}
+.adm-jump-input {
+  width: 96rpx;
+  height: 56rpx;
+  padding: 0 8rpx;
+  border-radius: $radius-sm;
+  border: 1rpx solid $border;
+  background: $bg-card;
+  color: $text-main;
+  font-size: $fs-caption;
+  text-align: center;
+  box-sizing: border-box;
+}
+.adm-jump-ph { color: $text-faint; }
+.adm-jump-go {
+  height: 56rpx;
+  padding: 0 16rpx;
+  font-size: $fs-caption;
+}
+.adm-pager-info {
+  font-size: $fs-caption;
+  color: $text-muted;
+  font-variant-numeric: tabular-nums;
+}
+.adm-pager-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6rpx;
+  height: 76rpx;
+  padding: 0 $sp-3;
+  border-radius: $radius-sm;
+  background: $bg-muted;
+  color: $text-secondary;
+  font-size: $fs-small;
+  font-weight: 600;
+  transition: opacity $dur-fast $ease-out, transform $dur-instant $ease-out;
+}
+.adm-pager-btn:active { transform: scale(0.96); }
+.adm-pager-btn.is-disabled { opacity: 0.4; }
+
+/* ---------- 危险确认抽屉（复用全局 .mask / .sheet 动效） ---------- */
+.adm-confirm-title {
+  display: flex;
+  align-items: center;
+  gap: $sp-2;
+  font-size: $fs-h2;
+  font-weight: 700;
+  color: $text-main;
+  margin-bottom: $sp-3;
+}
+.adm-confirm-target {
+  padding: $sp-2 $sp-3;
+  border-radius: $radius-sm;
+  background: $bg-muted;
+  font-size: $fs-small;
+  font-weight: 600;
+  color: $text-main;
+  word-break: break-all;
+}
+.adm-confirm-impacts { display: flex; flex-direction: column; gap: 10rpx; margin-top: $sp-3; }
+.adm-confirm-impact {
+  display: flex;
+  align-items: flex-start;
+  gap: 8rpx;
+  font-size: $fs-caption;
+  color: $text-secondary;
+  line-height: 1.55;
+}
+.adm-confirm-ack {
+  display: flex;
+  align-items: center;
+  gap: $sp-2;
+  margin-top: $sp-3;
+  padding: $sp-2 $sp-3;
+  border-radius: $radius-sm;
+  background: $danger-light;
+  color: $danger;
+  font-size: $fs-caption;
+  line-height: 1.5;
+}
+.adm-check {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40rpx;
+  height: 40rpx;
+  border-radius: 10rpx;
+  border: 2rpx solid $danger;
+  box-sizing: border-box;
+  background: $bg-card;
+  color: $text-inverse;
+}
+.adm-check.is-on { background: $danger; }
+.adm-confirm-reason { margin-top: $sp-3; }
+.adm-confirm-reason-label {
+  display: block;
+  margin-bottom: $sp-1;
+  font-size: $fs-caption;
+  color: $text-secondary;
+}
+.adm-confirm-reason-label .is-req { color: $danger; }
+.adm-confirm-reason-input {
+  width: 100%;
+  min-height: 140rpx;
+  padding: $sp-2 $sp-3;
+  box-sizing: border-box;
+  font-size: $fs-small;
+  line-height: 1.6;
+}
+.adm-confirm-actions { display: flex; gap: $sp-2; margin-top: $sp-4; }
+
+/* ---------- 互动审核详情 ---------- */
+.adm-person {
+  display: flex;
+  align-items: center;
+  gap: $sp-2;
+  padding: $sp-2 0;
+  border-bottom: 2rpx solid $border;
+}
+.adm-person:last-child { border-bottom: none; }
+.adm-person-main { flex: 1; min-width: 0; }
+.adm-person-act {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6rpx;
+  height: 64rpx;
+  padding: 0 $sp-2;
+  border-radius: $radius-sm;
+  border: 2rpx solid $border;
+  color: $text-secondary;
+  font-size: $fs-caption;
+  font-weight: 600;
+}
+.adm-person-act:active { background: $bg-muted; transform: scale(0.96); }
+
+.adm-msg-list { display: flex; flex-direction: column; gap: $sp-2; }
+.adm-msg-item {
+  padding: $sp-2 $sp-3;
+  border-radius: $radius-sm;
+  border: 2rpx solid $border;
+  background: $bg-card;
+}
+.adm-msg-item.is-flagged { border-color: $warning; background: $warning-light; }
+.adm-msg-item.is-hidden { border-color: $danger; background: $danger-light; }
+.adm-msg-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8rpx; }
+.adm-msg-sender { font-size: $fs-small; font-weight: 700; color: $text-main; }
+.adm-msg-id { font-size: $fs-caption; color: $text-faint; font-variant-numeric: tabular-nums; }
+.adm-msg-time { margin-left: auto; font-size: $fs-caption; color: $text-faint; }
+.adm-msg-content {
+  margin-top: 10rpx;
+  font-size: $fs-small;
+  color: $text-main;
+  line-height: 1.6;
+  word-break: break-all;
+  white-space: pre-wrap;
+}
+.adm-msg-reason { margin-top: 8rpx; font-size: $fs-caption; color: $text-secondary; }
+.adm-msg-actions { display: flex; flex-wrap: wrap; gap: $sp-1; margin-top: $sp-2; }
+.adm-msg-act {
+  display: inline-flex;
+  align-items: center;
+  gap: 4rpx;
+  height: 56rpx;
+  padding: 0 $sp-2;
+  border-radius: $radius-sm;
+  background: $bg-muted;
+  color: $text-secondary;
+  font-size: $fs-caption;
+  font-weight: 600;
+}
+.adm-msg-act:active { transform: scale(0.95); }
+.adm-msg-act.is-danger { background: $danger-light; color: $danger; }
+.adm-msg-act.is-ok { background: $success-light; color: $success; }
+
+/* ---------- 详情页 ---------- */
+.adm-hero-title {
+  font-size: $fs-h2;
+  font-weight: 700;
+  color: $text-main;
+  line-height: 1.4;
+  word-break: break-word;
+}
+.adm-meta { margin-top: $sp-3; border-top: 1rpx solid $border-light; }
+.adm-meta-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: $sp-3;
+  padding: 14rpx 0;
+  border-bottom: 1rpx solid $border-light;
+}
+.adm-meta-row:last-child { border-bottom: 0; }
+.adm-meta-k { flex: none; font-size: $fs-caption; color: $text-muted; }
+.adm-meta-v {
+  flex: 1;
+  text-align: right;
+  font-size: $fs-small;
+  color: $text-main;
+  word-break: break-word;
+}
+.adm-note {
+  margin-top: $sp-3;
+  padding: $sp-2 $sp-3;
+  border-radius: $radius-sm;
+  background: $bg-muted;
+  color: $text-secondary;
+  font-size: $fs-caption;
+  line-height: 1.7;
+}
+.adm-note.is-error { background: $danger-light; color: $danger; }
+
+.adm-option {
+  display: flex;
+  align-items: flex-start;
+  gap: $sp-2;
+  padding: 14rpx $sp-2;
+  margin-bottom: 8rpx;
+  border-radius: $radius-sm;
+  background: $bg-muted;
+  border: 2rpx solid transparent;
+}
+.adm-option.is-answer { background: $success-light; border-color: rgba(4, 120, 87, 0.24); }
+.adm-opt-key {
+  flex: none;
+  width: 40rpx;
+  height: 40rpx;
+  line-height: 40rpx;
+  text-align: center;
+  border-radius: $radius-pill;
+  background: $bg-card;
+  color: $text-secondary;
+  font-size: $fs-caption;
+  font-weight: 700;
+}
+.adm-option.is-answer .adm-opt-key { background: $success; color: $text-inverse; }
+.adm-opt-text { flex: 1; font-size: $fs-small; color: $text-main; line-height: 1.6; }
+
+.adm-answer {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: $sp-3;
+  margin-top: $sp-3;
+  padding-top: $sp-3;
+  border-top: 1rpx solid $border-light;
+}
+.adm-answer-val { font-size: $fs-small; font-weight: 700; color: $success; text-align: right; }
+
+/* ---------- 密钥登录 ---------- */
+.adm-auth {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: $sp-3;
+  margin: $sp-6 auto 0;
+  max-width: 600rpx;
+  text-align: center;
+}
+.adm-auth-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 120rpx;
+  height: 120rpx;
+  border-radius: $radius-pill;
+  background: $primary-lighter;
+  color: $primary;
+}
+.adm-auth-field { text-align: center; letter-spacing: 4rpx; }
+.adm-auth-hint { font-size: $fs-caption; color: $text-faint; line-height: 1.6; }
+
+/* ---------- 表单弹层 ---------- */
+.adm-sheet-title {
+  font-size: $fs-h2;
+  font-weight: 700;
+  color: $text-main;
+  margin-bottom: $sp-3;
+}
+.adm-form-row { margin-top: $sp-3; }
+.adm-form-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: $sp-2;
+}
+.adm-form-counter { font-size: $fs-caption; color: $text-faint; font-variant-numeric: tabular-nums; }
+.adm-form-error { margin-top: $sp-2; font-size: $fs-caption; color: $danger; }
+
+/* ---------- 指针设备 hover 补齐 ---------- */
+@media (hover: hover) and (pointer: fine) {
+  .adm-row.is-tappable:hover { background: $primary-lighter; }
+  .adm-nav-item:not(.is-active):hover { background: $bg-muted; }
+  .adm-entity:not(.is-active):hover { border-color: $primary; color: $primary; }
+  .adm-chip:not(.is-active):hover { border-color: $primary; color: $primary; }
+  .adm-act:hover { background: $bg-muted; }
+  .adm-bar-btn:hover { background: $bg-muted; }
+  .adm-drill:hover { border-color: $primary-light; box-shadow: $shadow-float; }
+  .adm-today-item:hover { background: $bg-muted; }
+}
+
+/* ---------- 减动效 ---------- */
+@media (prefers-reduced-motion: reduce) {
+  .adm-nav-item,
+  .adm-entity,
+  .adm-chip,
+  .adm-row,
+  .adm-act,
+  .adm-bar-btn,
+  .adm-drill,
+  .adm-today-item,
+  .adm-pager-btn {
+    transition-duration: 1ms;
+  }
+  .adm-nav-item:active,
+  .adm-entity:active,
+  .adm-chip:active,
+  .adm-act:active,
+  .adm-drill:active,
+  .adm-today-item:active,
+  .adm-pager-btn:active {
+    transform: none;
+  }
+}

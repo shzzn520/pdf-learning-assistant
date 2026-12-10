@@ -1,4 +1,4 @@
-"""认证服务：测试登录与微信登录（MVP 占位）。"""
+"""认证服务：测试登录、账号密码登录/注册与微信登录。"""
 
 import hashlib
 
@@ -7,7 +7,7 @@ from flask import current_app
 from ..errors import BizError, ErrorCode
 from ..extensions import db
 from ..models import User
-from ..security import create_token
+from ..security import create_token, hash_password, verify_password
 
 
 def _issue(user: User) -> dict:
@@ -15,19 +15,62 @@ def _issue(user: User) -> dict:
     return {"token": create_token(user.id), "user": user.to_dict()}
 
 
-def test_login(nickname: str) -> dict:
-    """测试登录：按昵称复用同一账号，便于答辩连续演示。"""
-    if not current_app.config.get("TEST_LOGIN_ENABLED", True):
-        raise BizError(ErrorCode.FORBIDDEN, "测试登录已关闭，请使用微信登录", 403)
+def _default_password() -> str:
+    return current_app.config.get("DEFAULT_PASSWORD", "123456")
 
-    user = db.session.execute(
+
+def _find_local_account(nickname: str) -> User | None:
+    """按昵称定位本地账号（openid 为空）；微信账号不参与密码登录。"""
+    return db.session.execute(
         db.select(User).where(User.openid.is_(None), User.nickname == nickname)
     ).scalar_one_or_none()
 
+
+def backfill_default_password() -> int:
+    """为历史测试账号统一回填初始密码（幂等，仅处理 openid 为空且无密码的账号）。
+
+    应用启动时调用；已设置密码的账号（含注册用户）不覆盖，微信账号不处理。
+    """
+    password_hash = hash_password(_default_password())
+    users = db.session.execute(
+        db.select(User).where(User.openid.is_(None), User.password_hash.is_(None))
+    ).scalars().all()
+    for user in users:
+        user.password_hash = password_hash
+    if users:
+        db.session.commit()
+    return len(users)
+
+
+def test_login(nickname: str) -> dict:
+    """测试登录：按昵称复用同一账号，便于答辩连续演示。"""
+    if not current_app.config.get("TEST_LOGIN_ENABLED", True):
+        raise BizError(ErrorCode.FORBIDDEN, "测试登录已关闭，请使用账号密码登录或微信登录", 403)
+
+    user = _find_local_account(nickname)
     if user is None:
-        user = User(nickname=nickname, avatar_url=None)
+        # 新建测试账号同时写入统一初始密码，之后可用昵称+密码登录
+        user = User(nickname=nickname, avatar_url=None, password_hash=hash_password(_default_password()))
         db.session.add(user)
         db.session.commit()
+    return _issue(user)
+
+
+def register(nickname: str, password: str) -> dict:
+    """账号注册：昵称即登录标识；已被本地账号占用则拒绝，不改动历史账号。"""
+    if _find_local_account(nickname) is not None:
+        raise BizError(ErrorCode.USERNAME_TAKEN, "该昵称已注册，请直接登录", 409)
+    user = User(nickname=nickname, avatar_url=None, password_hash=hash_password(password))
+    db.session.add(user)
+    db.session.commit()
+    return _issue(user)
+
+
+def password_login(nickname: str, password: str) -> dict:
+    """密码登录：账号不存在或密码错误统一提示，避免枚举账号。"""
+    user = _find_local_account(nickname)
+    if user is None or not verify_password(user, password):
+        raise BizError(ErrorCode.BAD_CREDENTIALS, "账号或密码错误", 401)
     return _issue(user)
 
 

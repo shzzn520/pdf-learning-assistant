@@ -14,8 +14,15 @@ const TAB_PAGES = [
   'pages/profile/index'
 ]
 
+/** 登录页路由：守卫、请求层、登录页自身共用，避免多处硬编码拼错。 */
+export const LOGIN_PAGE = '/pages/login/index'
+
 interface PageInstance {
   route?: string
+  /** 小程序端：页面 query 会被解析到这里 */
+  options?: Record<string, string>
+  /** H5 端：完整路径（含 query），比手工拼 query 更可靠 */
+  $page?: { fullPath?: string }
 }
 
 function pages(): PageInstance[] {
@@ -30,6 +37,28 @@ export function currentRoute(): string {
   const list = pages()
   const last = list[list.length - 1]
   return (last && last.route) || ''
+}
+
+/**
+ * 当前页面完整路径（含 query），用于登录失效后「回到原来那一页」。
+ * 取不到时回退为空串，调用方按首页处理。
+ */
+export function currentPath(): string {
+  const list = pages()
+  const last = list[list.length - 1]
+  if (!last) return ''
+  if (last.$page && last.$page.fullPath) return last.$page.fullPath
+  const route = last.route ? `/${last.route}` : ''
+  const options = last.options || {}
+  const query = Object.keys(options)
+    .map((key) => `${encodeURIComponent(key)}=${encodeURIComponent(options[key])}`)
+    .join('&')
+  return route ? `${route}${query ? `?${query}` : ''}` : ''
+}
+
+/** 是否为 tabBar 页面：这些页面只能用 switchTab / reLaunch 进入。 */
+export function isTabPage(route: string): boolean {
+  return TAB_PAGES.indexOf(route.replace(/^\//, '').split('?')[0]) >= 0
 }
 
 /**
