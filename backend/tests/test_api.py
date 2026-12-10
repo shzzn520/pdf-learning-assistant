@@ -170,6 +170,41 @@ def test_generate_questions_rejects_empty_types(client, auth):
     assert resp.get_json()["code"] == ErrorCode.VALIDATION
 
 
+def test_questions_list_carries_answer_state(client, auth):
+    """题目列表附带当前用户作答状态：未答 answered=False，答后为 True 且记录最近对错；
+    不下发答案字段，支持练习页「退出后从未答题继续」。"""
+    _, _, kp_ids = _prepare(client, auth)
+    qids = _generate_single(client, auth, kp_ids[0], count=2)
+
+    body = client.get(f"/api/v1/questions/{kp_ids[0]}", headers=auth).get_json()
+    items = {q["id"]: q for q in body["data"]}
+    assert all(items[qid]["answered"] is False for qid in qids)
+    assert all(items[qid]["answer_count"] == 0 for qid in qids)
+    assert all(items[qid]["last_is_correct"] is None for qid in qids)
+    assert all("answer_text" not in items[qid] for qid in qids)
+
+    # 答对第一题后再查：仅该题变为已答且 last_is_correct=True
+    correct = db.session.get(Question, qids[0]).answer_text
+    resp = client.post(f"/api/v1/questions/{qids[0]}/answer",
+                       json={"answer": correct}, headers=auth)
+    assert resp.status_code == 200
+
+    body = client.get(f"/api/v1/questions/{kp_ids[0]}", headers=auth).get_json()
+    items = {q["id"]: q for q in body["data"]}
+    assert items[qids[0]]["answered"] is True
+    assert items[qids[0]]["answer_count"] == 1
+    assert items[qids[0]]["last_is_correct"] is True
+    assert items[qids[1]]["answered"] is False
+
+    # 答错第二题：last_is_correct=False
+    wrong = "B" if db.session.get(Question, qids[1]).answer_text != "B" else "C"
+    client.post(f"/api/v1/questions/{qids[1]}/answer", json={"answer": wrong}, headers=auth)
+    body = client.get(f"/api/v1/questions/{kp_ids[0]}", headers=auth).get_json()
+    items = {q["id"]: q for q in body["data"]}
+    assert items[qids[1]]["answered"] is True
+    assert items[qids[1]]["last_is_correct"] is False
+
+
 # ---------------------------- AC-05/06 答题与错题 ---------------------------- #
 
 def _generate_single(client, auth, kp_id, count=3):
