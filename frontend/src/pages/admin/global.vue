@@ -5,9 +5,7 @@
 -->
 <script setup lang="ts">
 import { ref, computed, nextTick } from 'vue'
-import { onLoad } from '@dcloudio/uni-app'
 import { adminApi } from '../../api'
-import { goBackFrom } from '../../utils/nav'
 import { typeText, difficultyText, fromNow } from '../../utils/format'
 import type {
   AdminOverview,
@@ -40,7 +38,6 @@ interface StatCard {
   tab: TabKey
 }
 
-const from = ref('')
 /** 管理员密钥：仅内存态，刷新/离开页面即失效，不落本地缓存。 */
 const key = ref('')
 const keyInput = ref('')
@@ -135,6 +132,7 @@ async function verify(): Promise<void> {
   }
 }
 
+/** 退出登录：清空内存中的密钥并回到密钥输入态，不跳转任何用户侧页面。 */
 function logout(): void {
   key.value = ''
   keyInput.value = ''
@@ -270,14 +268,6 @@ function confirmDelete(kind: 'user' | 'course' | 'document', id: number, name: s
     }
   })
 }
-
-function back(): void {
-  goBackFrom(from.value, 'pages/index/index')
-}
-
-onLoad((options: Record<string, string>) => {
-  from.value = options.from || ''
-})
 </script>
 
 <template>
@@ -301,13 +291,11 @@ onLoad((options: Record<string, string>) => {
       <button class="btn btn-primary btn-block" :disabled="verifying" @tap="verify">
         {{ verifying ? '验证中…' : '进入后台' }}
       </button>
-      <text class="section-action auth-back" @tap="back">‹ 返回</text>
     </view>
 
-    <!-- 已认证：管理面板 -->
+    <!-- 已认证：管理面板（无返回用户侧入口，仅可退出登录） -->
     <template v-else>
       <view class="head row between">
-        <text class="section-action" @tap="back">‹ 返回</text>
         <text class="title">全站管理员后台</text>
         <text class="section-action" @tap="logout">退出</text>
       </view>
@@ -497,7 +485,6 @@ onLoad((options: Record<string, string>) => {
 .auth-icon { font-size: 72rpx; line-height: 1; }
 .t-main { color: $text-main; }
 .auth-field { width: 100%; margin: $sp-2 0; text-align: center; }
-.auth-back { margin-top: $sp-2; }
 
 .head { padding: 4rpx 4rpx 0; }
 .title { font-size: $fs-title; font-weight: 600; color: $text-main; }
