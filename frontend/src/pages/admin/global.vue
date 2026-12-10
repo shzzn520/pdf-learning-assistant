@@ -530,7 +530,8 @@ function confirmDelete(kind: 'user' | 'course' | 'document', id: number, name: s
           </view>
         </view>
 
-        <view class="pager row between">
+        <!-- 仅一页时隐藏分页条，避免禁用态按钮被误认为「点不动」 -->
+        <view v-if="totalPages > 1" class="pager row between">
           <text class="btn btn-sm btn-ghost" :class="{ disabled: !hasPrev || listLoading }" @tap="prevPage">‹ 上一页</text>
           <text class="btn btn-sm btn-ghost" :class="{ disabled: !hasNext || listLoading }" @tap="nextPage">下一页 ›</text>
         </view>
