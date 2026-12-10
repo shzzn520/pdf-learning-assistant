@@ -245,8 +245,10 @@ def test_status_reflects_quota_and_wechat_config(configured, monkeypatch):
 
 def test_users_need_reminder_filters_by_quota_openid_and_pending(configured, monkeypatch):
     """只返回有额度、绑定 openid、且有到期未完成任务的用户。"""
-    # 用 UTC 当日零点前一秒的任务，确保既算待复习又算逾期
-    overdue_at = utcnow().replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(seconds=1)
+    # 业务「逾期」按本地日（UTC+8）零点切分，因此取本地当日零点前一秒：
+    # 既算待复习，也落在今天的逾期区间内（此前用 UTC 零点，跨时区口径后不再逾期）
+    day_start, _ = local_day_bounds(local_today())
+    overdue_at = day_start - timedelta(seconds=1)
     target = _make_user("目标用户", openid="o-ok")
     notification_service.register(target.id)
     _add_task(target.id, overdue_at)
