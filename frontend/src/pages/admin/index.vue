@@ -83,9 +83,11 @@ async function createCourse(): Promise<void> {
   }
   saving.value = true
   try {
-    await courseApi.create({ name, description: form.value.description.trim() })
+    const created = await courseApi.create({ name, description: form.value.description.trim() })
     creating.value = false
     form.value = { name: '', description: '' }
+    // 新课程自动选中，省去再点一次课程列表
+    if (created?.id) selectedCourseId.value = created.id
     uni.showToast({ title: '课程已创建', icon: 'success' })
     await load()
   } catch (e) {
@@ -158,8 +160,10 @@ function removeDocument(id: number, name: string): void {
   })
 }
 
-/** 内容后台为纯管理界面：不再提供返回用户侧页面的入口，靠系统返回手势/浏览器返回离开。 */
+/** 内容后台为纯管理界面：不再提供返回用户侧页面的入口，靠系统返回手势/浏览器返回离开。
+ *  onShow 重置统计卡选中态：从子页返回时不残留上次的下钻高亮。 */
 onShow(() => {
+  activeStat.value = ''
   load()
 })
 </script>
