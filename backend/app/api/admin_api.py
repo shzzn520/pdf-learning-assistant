@@ -4,6 +4,7 @@
 未配置 ADMIN_KEY 时所有接口返回 FORBIDDEN（后台整体关闭）。
 """
 
+import hmac
 from functools import wraps
 
 from flask import Blueprint, current_app, request
@@ -23,7 +24,12 @@ def admin_required(view):
     def wrapper(*args, **kwargs):
         configured = current_app.config.get("ADMIN_KEY", "")
         provided = request.headers.get("X-Admin-Key", "")
-        if not configured or not provided or provided != configured:
+        # 常量时间比较防时序侧信道；统一按 UTF-8 字节比较，含非 ASCII 字符时不会抛 TypeError
+        if (
+            not configured
+            or not provided
+            or not hmac.compare_digest(provided.encode("utf-8"), configured.encode("utf-8"))
+        ):
             raise BizError(ErrorCode.FORBIDDEN, "管理员密钥无效", 403)
         return view(*args, **kwargs)
 

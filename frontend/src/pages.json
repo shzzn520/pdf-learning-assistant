@@ -29,7 +29,8 @@
     { "path": "pages/admin/conversation", "style": { "navigationBarTitleText": "会话详情", "navigationStyle": "custom" } },
     { "path": "pages/social/index", "style": { "navigationBarTitleText": "好友与排行", "enablePullDownRefresh": true } },
     { "path": "pages/chat/index", "style": { "navigationBarTitleText": "聊天" } },
-    { "path": "pages/profile/index", "style": { "navigationBarTitleText": "个人中心", "enablePullDownRefresh": true } }
+    { "path": "pages/profile/index", "style": { "navigationBarTitleText": "个人中心", "enablePullDownRefresh": true } },
+    { "path": "pages/profile/account", "style": { "navigationBarTitleText": "账号设置" } }
   ],
   "globalStyle": {
     "navigationBarBackgroundColor": "#FFFFFF",

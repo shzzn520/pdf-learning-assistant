@@ -113,6 +113,59 @@ def test_mock_exam_hides_answers_until_submission(client, auth):
     assert recommendation["attempts"] == 3
 
 
+def test_mock_exam_rejects_out_of_range_choice(client, auth):
+    """单选提交非法选项（如 "Z"）必须 422，且不落答题记录、不改考试状态。"""
+    course_id, _, _ = _course_with_knowledge(client, auth)
+    created = client.post(
+        f"/api/v1/courses/{course_id}/mock-exams",
+        json={
+            "course_id": course_id, "count": 1, "duration_minutes": 5,
+            "difficulty": "medium", "types": ["single"],
+        },
+        headers=auth,
+    ).get_json()["data"]
+    before = db.session.execute(db.select(AnswerRecord)).scalars().all()
+
+    resp = client.post(
+        f"/api/v1/mock-exams/{created['id']}/submit",
+        json={"answers": [{"question_id": created["questions"][0]["id"], "answer": "Z"}]},
+        headers=auth,
+    ).get_json()
+
+    assert resp["code"] != 0                      # 越界选项被拒
+    after = db.session.execute(db.select(AnswerRecord)).scalars().all()
+    assert len(after) == len(before)               # 未写入答题记录
+    exam = client.get(f"/api/v1/mock-exams/{created['id']}", headers=auth).get_json()["data"]
+    assert exam["status"] == MockExam.STATUS_IN_PROGRESS   # 考试未置为已交
+
+
+def test_mock_exam_counts_review_once_per_knowledge_point(client, auth):
+    """同一场考试多题同属一个知识点时，复习进度只推进一次。"""
+    from app.models import ReviewTask
+
+    course_id, _, knowledge_point_id = _course_with_knowledge(client, auth)
+    created = client.post(
+        f"/api/v1/courses/{course_id}/mock-exams",
+        json={
+            "course_id": course_id, "count": 3, "duration_minutes": 5,
+            "difficulty": "medium", "types": ["single"],
+        },
+        headers=auth,
+    ).get_json()["data"]
+    answers = [{"question_id": q["id"], "answer": "A"} for q in created["questions"]]
+    client.post(
+        f"/api/v1/mock-exams/{created['id']}/submit",
+        json={"answers": answers}, headers=auth,
+    )
+
+    task = db.session.execute(
+        db.select(ReviewTask).where(ReviewTask.knowledge_point_id == knowledge_point_id)
+    ).scalars().first()
+    assert task is not None
+    # 3 题同知识点全答对，若逐题推进 review_count 会是 3；修复后应为 1
+    assert task.review_count == 1
+
+
 def test_socratic_tutor_persists_conversation(client, auth):
     _, _, kp_id = _course_with_knowledge(client, auth)
 

@@ -4,6 +4,7 @@
  */
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
+import { API_ORIGIN } from '../api/config'
 import type { LoginData } from '../types/api'
 
 const TOKEN_KEY = 'token'
@@ -18,6 +19,13 @@ export const useUserStore = defineStore('user', () => {
   const isLogin = computed(() => !!token.value)
   /** 无头像时用昵称首字做占位，避免列表里出现空头像。 */
   const initial = computed(() => (nickname.value || '同学').slice(0, 1))
+  /** 后端返回相对路径（如 /api/v1/avatars/1?v=...），小程序端需拼绝对地址。 */
+  const avatarSrc = computed(() => {
+    const url = avatarUrl.value
+    if (!url) return ''
+    if (/^https?:\/\//i.test(url)) return url
+    return `${API_ORIGIN}${url.startsWith('/') ? '' : '/'}${url}`
+  })
 
   function restore(): void {
     try {
@@ -43,6 +51,26 @@ export const useUserStore = defineStore('user', () => {
     }
   }
 
+  /** 头像更新后即时生效：不重新登录，直接覆盖本地缓存。 */
+  function setAvatar(url: string): void {
+    avatarUrl.value = url || ''
+    try {
+      uni.setStorageSync(AVATAR_KEY, avatarUrl.value)
+    } catch (e) {
+      /* 写入失败不阻断本次展示 */
+    }
+  }
+
+  /** 昵称更新后即时生效：与头像同样持久化，避免刷新后回退旧昵称。 */
+  function setNickname(name: string): void {
+    nickname.value = name || '同学'
+    try {
+      uni.setStorageSync(NICKNAME_KEY, nickname.value)
+    } catch (e) {
+      /* 写入失败不阻断本次展示 */
+    }
+  }
+
   function clear(): void {
     token.value = ''
     nickname.value = ''
@@ -56,5 +84,5 @@ export const useUserStore = defineStore('user', () => {
     }
   }
 
-  return { token, nickname, avatarUrl, isLogin, initial, restore, save, clear }
+  return { token, nickname, avatarUrl, avatarSrc, isLogin, initial, restore, save, setAvatar, setNickname, clear }
 })

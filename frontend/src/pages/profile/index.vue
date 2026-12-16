@@ -2,7 +2,7 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
 import { onLoad, onShow, onPullDownRefresh } from '@dcloudio/uni-app'
-import { statsApi, notificationApi, socialApi } from '../../api'
+import { statsApi, notificationApi, socialApi, authApi } from '../../api'
 import { navigateWithSource } from '../../utils/nav'
 import { ensureLogin } from '../../utils/guard'
 import { useUserStore } from '../../stores/user'
@@ -137,6 +137,17 @@ async function load() {
   } finally {
     loading.value = false
   }
+  /* 头像以服务端为准：其他设备改过头像时，本设备缓存不能一直显示旧图 */
+  try {
+    const fresh = await authApi.me()
+    if (fresh && fresh.user) {
+      user.setAvatar(fresh.user.avatar_url || '')
+      user.setNickname(fresh.user.nickname || '')
+    }
+  } catch (e) {
+    /* 同步失败时沿用本地缓存，不打断页面 */
+  }
+
   /* 红点数独立加载：失败不影响主统计 */
   try {
     const requests = await socialApi.friendRequests()
@@ -202,6 +213,9 @@ function goMistakes() {
 function goSocial() {
   uni.navigateTo({ url: '/pages/social/index' })
 }
+function goAccount() {
+  uni.navigateTo({ url: '/pages/profile/account' })
+}
 function goSaved() {
   uni.navigateTo({ url: '/pages/knowledge/saved?tab=favorites' })
 }
@@ -238,7 +252,10 @@ function logout() {
       <!-- 用户信息 -->
       <view class="card user-card">
         <view class="row">
-          <view class="avatar-lg">{{ user.initial }}</view>
+          <view class="avatar-lg avatar-clickable" @tap="goAccount">
+            <image v-if="user.avatarSrc" class="avatar-img" :src="user.avatarSrc" mode="aspectFill" />
+            <text v-else>{{ user.initial }}</text>
+          </view>
           <view class="flex-1 user-main">
             <view class="user-name">{{ user.nickname || '同学' }}</view>
             <view class="user-sub">
@@ -368,6 +385,15 @@ function logout() {
           <wd-icon name="chevron-right" size="28rpx" color="#9ca3af" />
         </view>
 
+        <view class="list-item" hover-class="list-item-hover" @tap="goAccount">
+          <view class="icon-box"><wd-icon name="setting" size="32rpx" color="#4f46e5" /></view>
+          <view class="li-main">
+            <view class="entry-name">账号设置</view>
+            <view class="entry-sub">更换头像 · 修改密码</view>
+          </view>
+          <wd-icon name="chevron-right" size="28rpx" color="#9ca3af" />
+        </view>
+
       </view>
     </FadeIn>
 
@@ -458,6 +484,7 @@ function logout() {
   width: 112rpx;
   height: 112rpx;
   border-radius: $radius-pill;
+  overflow: hidden;
   background: linear-gradient(135deg, $primary, $primary-strong);
   color: $text-inverse;
   font-size: $fs-h1;
@@ -468,6 +495,8 @@ function logout() {
   flex-shrink: 0;
   box-shadow: 0 0 0 6rpx $primary-lighter, 0 8rpx 20rpx rgba(79, 70, 229, 0.26);
 }
+.avatar-clickable { cursor: pointer; }
+.avatar-img { width: 100%; height: 100%; display: block; }
 .user-main {
   margin-left: $sp-3;
   min-width: 0;

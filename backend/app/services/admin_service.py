@@ -64,6 +64,15 @@ def _bool_arg(value: str) -> str:
     return ""
 
 
+def _like_pattern(keyword: str) -> str:
+    """把关键词转成安全的 LIKE 模式，转义 % / _ 通配符。
+
+    否则管理员在搜索框输入 % 会命中全部记录，失去筛选意义。
+    """
+    escaped = (keyword or "").replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
 def _preview_url(document_id: int) -> str:
     """延迟导入文档服务，避免模块循环引用；失败时返回空串不影响详情主体。"""
     from . import document_service
@@ -143,8 +152,8 @@ def users(keyword: str = "", page: int = 1, size: int = 20, today: bool = False)
 
     query = db.session.query(User)
     if keyword:
-        like = f"%{keyword}%"
-        query = query.filter(or_(User.nickname.like(like), func.cast(User.id, db.String).like(like)))
+        like = _like_pattern(keyword)
+        query = query.filter(or_(User.nickname.like(like, escape="\\"), func.cast(User.id, db.String).like(like, escape="\\")))
     if today:
         start, end = local_day_bounds(local_today())
         query = query.filter(User.created_at >= start, User.created_at < end)
@@ -182,8 +191,8 @@ def courses(keyword: str = "", page: int = 1, size: int = 20) -> dict:
 
     query = db.session.query(Course, User.nickname.label("owner")).join(User, Course.user_id == User.id)
     if keyword:
-        like = f"%{keyword}%"
-        query = query.filter(or_(Course.name.like(like), User.nickname.like(like)))
+        like = _like_pattern(keyword)
+        query = query.filter(or_(Course.name.like(like, escape="\\"), User.nickname.like(like, escape="\\")))
     total = query.count()
     rows = query.order_by(Course.id.desc()).offset((page - 1) * size).limit(size).all()
     items = []
@@ -212,8 +221,8 @@ def documents(keyword: str = "", page: int = 1, size: int = 20) -> dict:
         .join(User, Course.user_id == User.id)
     )
     if keyword:
-        like = f"%{keyword}%"
-        query = query.filter(or_(Document.filename.like(like), Course.name.like(like), User.nickname.like(like)))
+        like = _like_pattern(keyword)
+        query = query.filter(or_(Document.filename.like(like, escape="\\"), Course.name.like(like, escape="\\"), User.nickname.like(like, escape="\\")))
     total = query.count()
     rows = query.order_by(Document.id.desc()).offset((page - 1) * size).limit(size).all()
     items = []
@@ -244,13 +253,13 @@ def knowledge_points(keyword: str = "", page: int = 1, size: int = 20) -> dict:
         .join(User, Course.user_id == User.id)
     )
     if keyword:
-        like = f"%{keyword}%"
+        like = _like_pattern(keyword)
         query = query.filter(
             or_(
-                KnowledgePoint.title.like(like),
-                Document.filename.like(like),
-                Course.name.like(like),
-                User.nickname.like(like),
+                KnowledgePoint.title.like(like, escape="\\"),
+                Document.filename.like(like, escape="\\"),
+                Course.name.like(like, escape="\\"),
+                User.nickname.like(like, escape="\\"),
             )
         )
     total = query.count()
@@ -294,13 +303,13 @@ def questions(keyword: str = "", page: int = 1, size: int = 20) -> dict:
         .join(User, Course.user_id == User.id)
     )
     if keyword:
-        like = f"%{keyword}%"
+        like = _like_pattern(keyword)
         query = query.filter(
             or_(
-                Question.question_text.like(like),
-                KnowledgePoint.title.like(like),
-                Document.filename.like(like),
-                User.nickname.like(like),
+                Question.question_text.like(like, escape="\\"),
+                KnowledgePoint.title.like(like, escape="\\"),
+                Document.filename.like(like, escape="\\"),
+                User.nickname.like(like, escape="\\"),
             )
         )
     total = query.count()
@@ -332,12 +341,12 @@ def answers(keyword: str = "", page: int = 1, size: int = 20, today: bool = Fals
         .join(KnowledgePoint, Question.knowledge_point_id == KnowledgePoint.id)
     )
     if keyword:
-        like = f"%{keyword}%"
+        like = _like_pattern(keyword)
         query = query.filter(
             or_(
-                User.nickname.like(like),
-                Question.question_text.like(like),
-                KnowledgePoint.title.like(like),
+                User.nickname.like(like, escape="\\"),
+                Question.question_text.like(like, escape="\\"),
+                KnowledgePoint.title.like(like, escape="\\"),
             )
         )
     if today:
@@ -770,7 +779,7 @@ def checkins(keyword: str = "", page: int = 1, size: int = 20, today: bool = Fal
 
     conds = []
     if keyword:
-        conds.append(User.nickname.like(f"%{keyword}%"))
+        conds.append(User.nickname.like(_like_pattern(keyword), escape="\\"))
     try:
         uid = max(0, int(user_id or 0))
     except (TypeError, ValueError):
@@ -945,8 +954,8 @@ def friendships(keyword: str = "", page: int = 1, size: int = 20) -> dict:
         .join(friend, Friendship.friend_id == friend.id)
     )
     if keyword:
-        like = f"%{keyword}%"
-        query = query.filter(or_(owner.nickname.like(like), friend.nickname.like(like)))
+        like = _like_pattern(keyword)
+        query = query.filter(or_(owner.nickname.like(like, escape="\\"), friend.nickname.like(like, escape="\\")))
     query = query.filter(_friendship_pair_filter())
     total = query.count()
     rows = query.order_by(Friendship.id.desc()).offset((page - 1) * size).limit(size).all()

@@ -21,6 +21,13 @@ function normalize(url: string): string {
 /** 最终生效的接口基地址（不含结尾斜杠）。 */
 export const BASE_URL: string = normalize(ENV_BASE_URL || '') || FALLBACK_BASE_URL
 
+/**
+ * 接口所在域名（去掉 /api/v1 后缀）。
+ * 头像等资源的 URL 由后端以相对路径返回，<image> 在小程序端不会按站点根解析，
+ * 需要显式拼成绝对地址；H5 下拼绝对地址同样有效。
+ */
+export const API_ORIGIN: string = BASE_URL.replace(/\/api\/v1$/, '')
+
 /** 与 backend/app/errors.py 的 ErrorCode 一一对应，新增错误码必须同步。 */
 export const ERR = {
   OK: 0,

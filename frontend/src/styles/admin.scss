@@ -11,6 +11,52 @@
    · 操作更安全：破坏性操作统一走确认抽屉，列出影响范围，高危项需二次勾选
    ========================================================================== */
 
+/* ---------- 后台专属配色：B站视觉语言（内容优先 / 干净克制） ----------
+   作用域：仅本文件内的 .adm-* 规则。SCSS 变量在此重新赋值会覆盖 uni.scss
+   注入的全局令牌（vite 在每个 scss 顶部注入 uni.scss，本文件在其后执行），
+   因此只改变后台，不影响用户端页面。
+
+   B站原生色值（粉 #FB7299 / 蓝 #00AEEC / 占位灰 #9499A0）对比度不足：
+   粉底白字 2.64:1、蓝字白底 2.54:1、占位灰白底 2.87:1，均未达 WCAG AA。
+   这里保留 B站的色相与气质，选用同色系加深值以满足正文 4.5:1：
+     主色 #D12E5E 白字 4.93:1 ✓   辅助 #0077AA 白底 4.98:1 ✓
+     标题 #18191C 白底 17.6:1 ✓   次要 #61666D 白底 5.79:1 ✓
+     辅助 #6B7280 白底 4.83 / 灰底 4.51 ✓
+   -------------------------------------------------------------------------- */
+$primary: #d12e5e;
+$primary-strong: #a81e48;
+$primary-light: #ffd9e4;
+$primary-lighter: #fff1f5;
+$accent: #0077aa;
+$accent-light: #e2f1fa;
+$text-main: #18191c;
+$text-secondary: #61666d;
+$text-muted: #6b7280;
+$text-faint: #8a9099;
+$bg-page: #f6f7f8;
+$bg-canvas: #eceef0;
+$bg-muted: #f1f2f3;
+$border: #e3e5e7;
+$border-light: #f0f1f2;
+
+/* 后台按钮：.btn-* 定义在 index.scss 用旧主色编译，这里在 .adm-root 作用域内
+   重新映射为 B站深粉，覆盖用户端全局样式（选择器权重 0-2-0 > 0-1-0）。
+   .adm-root 为标准类选择器，H5 与小程序端均生效。 */
+.adm-root .btn-primary {
+  background: $primary;
+  color: $text-inverse;
+  box-shadow: 0 6rpx 16rpx rgba(209, 46, 94, 0.28);
+}
+.adm-root .btn-secondary { background: $primary-lighter; color: $primary; }
+.adm-root .btn-outline {
+  background: transparent;
+  color: $primary;
+  border-color: $primary;
+}
+@media (hover: hover) and (pointer: fine) {
+  .adm-root .btn-primary:not(:disabled):hover { background: $primary-strong; }
+}
+
 /* ---------- 页面骨架 ---------- */
 /* 覆盖 .page 的内边距：顶栏需要通栏粘性，内容区自带内边距 */
 .page.adm-root {
@@ -27,7 +73,7 @@
   z-index: 40;
   background: $bg-card;
   border-bottom: 1rpx solid $border-light;
-  box-shadow: 0 4rpx 20rpx rgba(30, 27, 75, 0.05);
+  box-shadow: 0 4rpx 20rpx rgba(24, 25, 28, 0.05);
 }
 
 .adm-bar {
@@ -128,7 +174,7 @@
 .adm-nav-item.is-active {
   background: $primary;
   color: $text-inverse;
-  box-shadow: 0 6rpx 16rpx rgba(79, 70, 229, 0.24);
+  box-shadow: 0 6rpx 16rpx rgba(209, 46, 94, 0.24);
 }
 
 /* ---------- 二级实体条（横向滚动） ---------- */
@@ -407,7 +453,7 @@
     border-color $dur-fast $ease-out;
 }
 .adm-drill:active { transform: scale(0.97); }
-.adm-drill.is-selected { border-color: $primary; box-shadow: 0 8rpx 22rpx rgba(79, 70, 229, 0.16); }
+.adm-drill.is-selected { border-color: $primary; box-shadow: 0 8rpx 22rpx rgba(209, 46, 94, 0.16); }
 .adm-drill-foot {
   display: flex;
   align-items: center;
@@ -950,6 +996,160 @@
 .adm-form-counter { font-size: $fs-caption; color: $text-faint; font-variant-numeric: tabular-nums; }
 .adm-form-error { margin-top: $sp-2; font-size: $fs-caption; color: $danger; }
 
+/* ==========================================================================
+   控制台布局：左侧功能菜单 + 右侧主要内容
+   --------------------------------------------------------------------------
+   仅用于 pages/admin/global。移动端优先（含小程序）：菜单在上、内容在下；
+   H5 宽屏（≥900px）切换为左右分栏并放宽应用列，重新利用桌面横向空间。
+   所有颜色/圆角/阴影复用既有令牌，保持控制台视觉语言一致。
+   ========================================================================== */
+.adm-console {
+  display: flex;
+  flex-direction: column;
+  gap: $sp-3;
+  width: 100%;
+  min-width: 0;
+}
+
+/* 左侧菜单容器：浅灰底，让右侧白色内容卡片在视觉层级上更突出（内容优先） */
+.adm-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: $sp-1;
+  flex: none;
+  padding: $sp-2;
+  box-sizing: border-box;
+  background: $bg-page;
+  border: 1rpx solid $border;
+  border-radius: $radius-lg;
+}
+.adm-sidebar-head {
+  display: flex;
+  align-items: center;
+  gap: $sp-2;
+  padding: $sp-1 $sp-2 $sp-2;
+  color: $text-main;
+  font-size: $fs-body;
+  font-weight: 700;
+  border-bottom: 1rpx solid $border-light;
+}
+
+/* 一级域：窄屏横向换行铺开，宽屏竖排（见下方媒体查询） */
+.adm-domain-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: $sp-1;
+  padding-top: $sp-1;
+}
+.adm-domain {
+  display: flex;
+  align-items: center;
+  gap: $sp-2;
+  min-width: 160rpx;
+  height: 76rpx;
+  padding: 0 $sp-2;
+  border-radius: $radius-sm;
+  color: $text-secondary;
+  font-size: $fs-small;
+  font-weight: 600;
+  box-sizing: border-box;
+  transition: background-color $dur-fast $ease-out, color $dur-fast $ease-out,
+    transform $dur-instant $ease-out;
+}
+.adm-domain:active { transform: scale(0.96); }
+.adm-domain.is-active {
+  background: $primary;
+  color: $text-inverse;
+  box-shadow: inset 6rpx 0 0 $primary-strong; /* 左侧色条强化当前位置，不靠发光装饰 */
+}
+.adm-domain-text { flex: 1; min-width: 0; }
+.adm-domain-arrow { flex: none; opacity: 0.85; }
+
+/* 二级实体：所选域的数据条目 */
+.adm-entity-side {
+  display: flex;
+  flex-direction: column;
+  gap: 4rpx;
+  margin-top: $sp-1;
+  padding-top: $sp-2;
+  border-top: 1rpx solid $border-light;
+}
+.adm-side-label {
+  padding: 0 $sp-2 $sp-1;
+  font-size: $fs-caption;
+  font-weight: 600;
+  color: $text-secondary; /* 分组标题需可读：浅灰侧栏上 $text-faint 仅 3.0:1 */
+}
+.adm-entity-side-item {
+  display: flex;
+  align-items: center;
+  gap: $sp-2;
+  height: 68rpx;
+  padding: 0 $sp-2;
+  border-radius: $radius-sm;
+  color: $text-secondary;
+  font-size: $fs-small;
+  font-weight: 500;
+  transition: background-color $dur-fast $ease-out, color $dur-fast $ease-out,
+    transform $dur-instant $ease-out;
+}
+.adm-entity-side-item:active { transform: scale(0.96); }
+.adm-entity-side-item.is-active {
+  background: $primary-lighter;
+  color: $primary;
+  font-weight: 700;
+  box-shadow: inset 6rpx 0 0 $primary; /* 左侧色条：除颜色外再给一个"当前位置"指示 */
+}
+.adm-entity-side-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.adm-entity-side-count {
+  flex: none;
+  font-size: $fs-caption;
+  color: $text-faint;
+  font-variant-numeric: tabular-nums;
+}
+.adm-entity-side-item.is-active .adm-entity-side-count { color: $primary; }
+
+/* 右侧内容：占满剩余宽度，min-width:0 防止长内容撑破 flex 行 */
+.adm-content {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: $sp-3;
+}
+
+/* H5 宽屏：放宽后台应用列 + 左右分栏（小程序端不产生这些规则） */
+/* #ifdef H5 */
+@media screen and (min-width: 900px) {
+  uni-page[data-page='pages/admin/global'] .page.adm-root {
+    max-width: 1180px;
+  }
+  .adm-console {
+    flex-direction: row;
+    align-items: flex-start;
+    gap: $sp-4;
+  }
+  .adm-sidebar {
+    width: 420rpx;
+    position: sticky;
+    top: 132rpx;
+    max-height: calc(100vh - 180rpx);
+    overflow-y: auto;
+  }
+  .adm-domain-list {
+    flex-direction: column;
+    flex-wrap: nowrap;
+  }
+  .adm-domain { width: 100%; }
+}
+/* #endif */
+
 /* ---------- 指针设备 hover 补齐 ---------- */
 @media (hover: hover) and (pointer: fine) {
   .adm-row.is-tappable:hover { background: $primary-lighter; }
@@ -960,6 +1160,8 @@
   .adm-bar-btn:hover { background: $bg-muted; }
   .adm-drill:hover { border-color: $primary-light; box-shadow: $shadow-float; }
   .adm-today-item:hover { background: $bg-muted; }
+  .adm-domain:not(.is-active):hover { background: $bg-muted; }
+  .adm-entity-side-item:not(.is-active):hover { background: $bg-muted; }
 }
 
 /* ---------- 减动效 ---------- */
@@ -972,7 +1174,9 @@
   .adm-bar-btn,
   .adm-drill,
   .adm-today-item,
-  .adm-pager-btn {
+  .adm-pager-btn,
+  .adm-domain,
+  .adm-entity-side-item {
     transition-duration: 1ms;
   }
   .adm-nav-item:active,
@@ -981,7 +1185,9 @@
   .adm-act:active,
   .adm-drill:active,
   .adm-today-item:active,
-  .adm-pager-btn:active {
+  .adm-pager-btn:active,
+  .adm-domain:active,
+  .adm-entity-side-item:active {
     transform: none;
   }
 }

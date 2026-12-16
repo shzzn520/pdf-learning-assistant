@@ -139,3 +139,165 @@ def test_custom_default_password(app):
     assert _json(c.post("/api/v1/auth/test-login", json={"nickname": "自定义密码账号"}))["code"] == 0
     assert _json(c.post("/api/v1/auth/login", json={"nickname": "自定义密码账号", "password": "custom888"}))["code"] == 0
     assert _json(c.post("/api/v1/auth/login", json={"nickname": "自定义密码账号", "password": "123456"}))["code"] == ErrorCode.BAD_CREDENTIALS
+
+
+# ---------------------------- 账号自助设置 ---------------------------- #
+
+def test_change_password_verifies_old_and_invalidates_it(client, auth, app):
+    """改密须验旧密码；成功后旧密码失效、新密码可登录，且响应不含哈希。"""
+    from app.config import TestConfig
+
+    with app.app_context():
+        uid = db.session.execute(
+            db.select(User.id).where(User.nickname == "答辩同学")
+        ).scalar_one()
+        nickname = db.session.get(User, uid).nickname
+
+    # 错误旧密码：拒绝且不改动密码
+    resp = client.post("/api/v1/auth/change-password",
+                       json={"old_password": "wrong-old", "new_password": "newpass123"},
+                       headers=auth)
+    assert resp.status_code == 401
+    assert _json(resp)["code"] == ErrorCode.BAD_CREDENTIALS
+    assert _json(client.post("/api/v1/auth/login",
+                             json={"nickname": "答辩同学", "password": "123456"}))["code"] == 0
+
+    resp = client.post("/api/v1/auth/change-password",
+                       json={"old_password": "123456", "new_password": "newpass123"},
+                       headers=auth)
+    assert resp.status_code == 200
+    assert "password_hash" not in str(_json(resp))
+    assert _json(client.post("/api/v1/auth/login",
+                             json={"nickname": "答辩同学", "password": "123456"}))["code"] == ErrorCode.BAD_CREDENTIALS
+    assert _json(client.post("/api/v1/auth/login",
+                             json={"nickname": "答辩同学", "password": "newpass123"}))["code"] == 0
+
+
+def test_change_password_rejects_short_new_password(client, auth):
+    """新密码短于 6 位按参数错误返回。"""
+    resp = client.post("/api/v1/auth/change-password",
+                       json={"old_password": "123456", "new_password": "123"},
+                       headers=auth)
+    assert resp.status_code == 422
+    assert _json(resp)["code"] == ErrorCode.VALIDATION
+
+
+def test_change_password_requires_login(client):
+    """未登录调用改密返回 401。"""
+    resp = client.post("/api/v1/auth/change-password",
+                       json={"old_password": "123456", "new_password": "newpass123"})
+    assert resp.status_code == 401
+    assert _json(resp)["code"] == ErrorCode.AUTH
+
+
+def test_avatar_upload_and_public_read(client, auth, app):
+    """上传图片后写入用户资料，公开 GET 可读；非图片拒绝。"""
+    import io
+    import struct
+
+    # 1x1 透明 PNG（标准文件头 + IHDR + IDAT + IEND）
+    png = (b"\x89PNG\r\n\x1a\n"
+           + struct.pack(">I", 13) + b"IHDR"
+           + struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0) + b"\x00" * 4  # CRC 占位
+           + struct.pack(">I", 0) + b"IDAT" + b"\x00" * 4
+           + struct.pack(">I", 0) + b"IEND" + b"\x00" * 4)
+
+    resp = client.post("/api/v1/auth/avatar",
+                       data={"file": (io.BytesIO(b"not-an-image"), "bad.txt")},
+                       content_type="multipart/form-data", headers=auth)
+    assert resp.status_code == 422
+    assert _json(resp)["code"] == ErrorCode.VALIDATION
+
+    resp = client.post("/api/v1/auth/avatar",
+                       data={"file": (io.BytesIO(png), "face.png")},
+                       content_type="multipart/form-data", headers=auth)
+    assert resp.status_code == 200
+    url = _json(resp)["data"]["avatar_url"]
+    assert url.startswith("/api/v1/avatars/")
+
+    with app.app_context():
+        uid = db.session.execute(
+            db.select(User.id).where(User.nickname == "答辩同学")
+        ).scalar_one()
+        user = db.session.get(User, uid)
+        assert user.avatar_url == url
+
+    fetched = client.get(url)
+    assert fetched.status_code == 200
+    assert fetched.content_type == "image/png"
+    assert fetched.data == png
+
+    # 无登录不能上传
+    assert client.post("/api/v1/auth/avatar",
+                       data={"file": (io.BytesIO(png), "f.png")},
+                       content_type="multipart/form-data").status_code == 401
+
+
+def test_me_returns_fresh_profile(client, auth, app):
+    """GET /auth/me 返回服务端最新资料，供前端同步头像缓存；未登录 401。"""
+    resp = client.get("/api/v1/auth/me", headers=auth)
+    assert resp.status_code == 200
+    assert _json(resp)["data"]["user"]["nickname"] == "答辩同学"
+    assert "password_hash" not in str(_json(resp))
+    assert client.get("/api/v1/auth/me").status_code == 401
+
+
+# ---------------------------- 修改昵称 ---------------------------- #
+
+def test_update_nickname_invalidates_old_login_and_syncs(client, auth, app):
+    """改昵称后旧昵称不能登录、新昵称可登录，且响应不含哈希、token 仍有效。"""
+    resp = client.post("/api/v1/auth/nickname",
+                       json={"nickname": "新昵称同学"}, headers=auth)
+    assert resp.status_code == 200
+    assert "password_hash" not in str(_json(resp))
+    assert _json(resp)["data"]["user"]["nickname"] == "新昵称同学"
+
+    # 当前 token 未失效：/auth/me 返回新昵称
+    me = _json(client.get("/api/v1/auth/me", headers=auth))["data"]["user"]
+    assert me["nickname"] == "新昵称同学"
+
+    # 旧昵称登录失败，新昵称登录成功（密码不变）
+    assert _json(client.post("/api/v1/auth/login",
+                             json={"nickname": "答辩同学", "password": "123456"}))["code"] == ErrorCode.BAD_CREDENTIALS
+    assert _json(client.post("/api/v1/auth/login",
+                             json={"nickname": "新昵称同学", "password": "123456"}))["code"] == 0
+
+
+def test_update_nickname_rejects_duplicate(client, auth, other_auth, app):
+    """昵称被其他账号占用时拒绝（409），不改动当前昵称。"""
+    from app.models import User as _User
+
+    # other_auth 对应「另一位同学」，尝试改为此昵称应被拒
+    resp = client.post("/api/v1/auth/nickname",
+                       json={"nickname": "另一位同学"}, headers=auth)
+    assert resp.status_code == 409
+    assert _json(resp)["code"] == ErrorCode.USERNAME_TAKEN
+
+    with app.app_context():
+        uid = db.session.execute(
+            db.select(_User.id).where(_User.nickname == "答辩同学")
+        ).scalar_one()
+        assert db.session.get(_User, uid).nickname == "答辩同学"
+
+
+def test_update_nickname_blank_and_too_long(client, auth):
+    """纯空白与超长昵称按参数错误返回。"""
+    assert client.post("/api/v1/auth/nickname",
+                       json={"nickname": "   "}, headers=auth).status_code == 422
+    assert client.post("/api/v1/auth/nickname",
+                       json={"nickname": "x" * 33}, headers=auth).status_code == 422
+
+
+def test_update_nickname_same_value_is_noop(client, auth):
+    """改为相同昵称幂等成功，不发生冲突。"""
+    resp = client.post("/api/v1/auth/nickname",
+                       json={"nickname": "答辩同学"}, headers=auth)
+    assert resp.status_code == 200
+    assert _json(resp)["data"]["user"]["nickname"] == "答辩同学"
+
+
+def test_update_nickname_requires_login(client):
+    """未登录调用改名返回 401。"""
+    resp = client.post("/api/v1/auth/nickname", json={"nickname": "任何人"})
+    assert resp.status_code == 401
+    assert _json(resp)["code"] == ErrorCode.AUTH

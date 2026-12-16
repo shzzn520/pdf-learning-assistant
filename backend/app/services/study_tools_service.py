@@ -352,7 +352,18 @@ def submit_mock_exam(exam_id: int, user_id: int, answers: list) -> dict:
     if set(answer_map) - set(item_by_question):
         raise BizError(ErrorCode.VALIDATION, "答题列表包含不属于本场考试的题目", 422)
 
+    # 先校验非空作答的选择题选项是否落在范围内：非法选项（如单选传 "Z"）
+    # 直接 422，且不落库、不记错答。空答案表示跳过本题，属合法，不予校验。
+    # 与 question_service.answer 的口径一致，避免模拟考成为绕过校验的入口。
+    for item in items:
+        answer = answer_map.get(item.question_id, "").strip()
+        if answer:
+            grading_service.validate_answer(item.question, answer)
+
     correct_count = 0
+    # 同一知识点在本场考试中可能对应多题；复习间隔应按「知识点」只推进一次，
+    # 否则连续 3 题同知识点会把 review_count 叠加到 3（与 question_service 口径不一致）。
+    reviewed_kp_ids: set[int] = set()
     for item in items:
         question = item.question
         answer = answer_map.get(item.question_id, "").strip()
@@ -367,9 +378,11 @@ def submit_mock_exam(exam_id: int, user_id: int, answers: list) -> dict:
             is_correct=is_correct,
             answered_at=utcnow(),
         ))
-        review_service.schedule_after_answer(
-            user_id, question.knowledge_point_id, is_correct
-        )
+        if question.knowledge_point_id not in reviewed_kp_ids:
+            review_service.schedule_after_answer(
+                user_id, question.knowledge_point_id, is_correct
+            )
+            reviewed_kp_ids.add(question.knowledge_point_id)
         mastery_service.record_answer(user_id, question.knowledge_point_id, is_correct)
 
     now = utcnow()

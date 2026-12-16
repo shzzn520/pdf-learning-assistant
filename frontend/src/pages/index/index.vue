@@ -2,7 +2,7 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
 import { onLoad, onShow, onPullDownRefresh } from '@dcloudio/uni-app'
-import { courseApi, statsApi } from '../../api'
+import { authApi, courseApi, statsApi } from '../../api'
 import { useUserStore } from '../../stores/user'
 import { fromNow } from '../../utils/format'
 import { navigateWithSource } from '../../utils/nav'
@@ -74,6 +74,17 @@ async function load(silent = false): Promise<void> {
   if (!ensureLogin()) return
   if (!silent) loading.value = true
   loadError.value = ''
+  // 头像以服务端为准：其他设备/个人中心改过头像后，主页进入时同步最新图片。
+  // 独立 try：同步失败沿用本地缓存，不影响统计与课程加载。
+  try {
+    const fresh = await authApi.me()
+    if (fresh && fresh.user) {
+      user.setAvatar(fresh.user.avatar_url || '')
+      user.setNickname(fresh.user.nickname || '')
+    }
+  } catch (e) {
+    /* 同步失败时保留缓存头像 */
+  }
   try {
     const [summary, list] = await Promise.all([statsApi.summary(), courseApi.list()])
     stats.value = summary || stats.value
@@ -230,7 +241,11 @@ function goDocuments() {
             <template v-else>累计 {{ stats.total_answered }} 次练习 · 正确率 {{ Math.round((stats.correct_rate || 0) * 100) }}%</template>
           </view>
         </view>
-        <view class="avatar greet-avatar">{{ user.initial }}</view>
+        <view class="avatar greet-avatar">
+          <!-- 与个人中心共用 user.avatarSrc：有头像显示图片，无头像回退昵称首字 -->
+          <image v-if="user.avatarSrc" class="greet-avatar-img" :src="user.avatarSrc" mode="aspectFill" />
+          <text v-else>{{ user.initial }}</text>
+        </view>
       </view>
       <view class="home-search" @tap="goSaved('search')">
         <wd-icon name="search" size="28rpx" color="#9ca3af" />
@@ -490,8 +505,14 @@ function goDocuments() {
   width: 92rpx;
   height: 92rpx;
   font-size: $fs-h2;
+  overflow: hidden; /* 裁掉方形图片四角，贴合圆形头像 */
   /* 外圈留白：让头像从背景中分离出来，不与主卡片抢注意力 */
   box-shadow: 0 0 0 6rpx $bg-card, 0 6rpx 16rpx rgba(79, 70, 229, 0.24);
+}
+.greet-avatar-img {
+  width: 100%;
+  height: 100%;
+  display: block;
 }
 .home-search {
   margin-top: $sp-3;

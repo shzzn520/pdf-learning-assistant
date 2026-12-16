@@ -21,6 +21,16 @@ export interface LoginData {
   user: User
 }
 
+/** POST /auth/avatar 上传成功后返回的头像地址（可能是相对路径） */
+export interface AvatarResult {
+  avatar_url: string
+}
+
+/** POST /auth/change-password：当前 token 仍有效，返回最新用户资料 */
+export interface ChangePasswordResult {
+  user: User
+}
+
 export interface Course {
   id: number
   name: string
@@ -754,6 +764,8 @@ export interface LeaderboardRow {
   points: number
   study_days: number
   is_self: boolean
+  /** 是否为当前用户的已确认好友（自己那行恒为 false） */
+  is_friend: boolean
 }
 
 export interface Leaderboard {

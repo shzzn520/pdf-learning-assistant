@@ -1,9 +1,9 @@
 """好友关系与积分排行榜。
 
 好友需对方确认后生效：A 添加 B 只写入一条 A→B 的 pending 记录，
-B 确认（或反向添加视为同意）后双方记录同时置为 accepted，好友列表与排行榜
-仅统计 accepted 关系。隐私约束：积分仅本人可见，搜索结果、好友申请返回值、
-待确认请求与排行榜行都不返回他人积分，排行榜 rows 只包含自己一行。
+B 确认（或反向添加视为同意）后双方记录同时置为 accepted，好友关系仅统计 accepted。
+隐私约束：搜索结果、好友申请与待确认请求不返回他人积分；排行榜为公开榜单，
+返回全站用户的昵称与积分，并以 is_self / is_friend 标记关系。
 """
 
 from typing import List, Optional
@@ -239,15 +239,18 @@ def search_users(user_id: int, keyword: str, limit: int = 20) -> List[dict]:
     key = (keyword or "").strip()
     if not key:
         return []
+    # 转义 LIKE 通配符：用户输入 % / _ 不应变成「匹配全部」或「匹配单字符」
+    escaped = key.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    pattern = f"%{escaped}%"
     stmt = db.select(User).where(User.id != user_id)
     if key.isdigit():
         # 数字关键词：ID 精确匹配 OR 昵称模糊匹配，避免纯数字昵称搜不到
         stmt = stmt.where(db.or_(
             User.id == int(key),
-            User.nickname.like(f"%{key}%"),
+            User.nickname.like(pattern, escape="\\"),
         ))
     else:
-        stmt = stmt.where(User.nickname.like(f"%{key}%"))
+        stmt = stmt.where(User.nickname.like(pattern, escape="\\"))
     rows = db.session.execute(
         stmt.order_by(User.id.asc()).limit(max(1, min(int(limit), 50)))
     ).scalars().all()
@@ -270,42 +273,51 @@ def search_users(user_id: int, keyword: str, limit: int = 20) -> List[dict]:
 
 
 def leaderboard(user_id: int) -> dict:
-    """排行榜：rows 只包含自己一行，不向登录用户泄露他人积分。
+    """全站积分排行榜：所有用户按积分降序，同分按 id 升序，名次为全站名次。
 
-    排名仍在「自己 + accepted 好友」范围内计算，total 为该范围人数，
-    friend_count 只统计 accepted 关系；me 保留自己的完整信息（含积分、学习天数与排名）。
+    rows 为完整榜单（含自己与他人），me 指向自己在榜单中的那一行；
+    friend_count 只统计 accepted 关系，is_friend 用于前端标记好友。
+    学习天数一次性聚合，避免榜单人数增长后出现 N+1 查询。
     """
-    friend_ids = [
-        row.friend_id
-        for row in db.session.execute(
-            db.select(Friendship).where(
-                Friendship.user_id == user_id,
+    uid = int(user_id)
+    friend_ids = set(
+        db.session.execute(
+            db.select(Friendship.friend_id).where(
+                Friendship.user_id == uid,
                 Friendship.status == Friendship.STATUS_ACCEPTED,
             )
         ).scalars().all()
-    ]
-    ids = sorted(set(friend_ids + [int(user_id)]))
+    )
+    # 榜单口径为全站用户：不再局限于「自己 + 好友」
     users = db.session.execute(
-        db.select(User).where(User.id.in_(ids)).order_by(User.points.desc(), User.id.asc())
+        db.select(User).order_by(User.points.desc(), User.id.asc())
     ).scalars().all()
+    # 与 _study_days 口径一致（打卡记录条数），一次查询完成聚合
+    day_rows = db.session.execute(
+        db.select(Checkin.user_id, db.func.count(Checkin.id)).group_by(Checkin.user_id)
+    ).all()
+    study_days = {int(row_id): int(cnt or 0) for row_id, cnt in day_rows}
 
+    rows = []
     me = None
     for index, item in enumerate(users, start=1):
-        if item.id != int(user_id):
-            continue
-        me = {
+        row = {
             "rank": index,
             "user_id": item.id,
             "nickname": item.nickname,
             "avatar_url": item.avatar_url,
             "points": int(item.points or 0),
-            "study_days": _study_days(item.id),
-            "is_self": True,
+            "study_days": study_days.get(int(item.id), 0),
+            "is_self": int(item.id) == uid,
+            "is_friend": int(item.id) in friend_ids,
         }
+        rows.append(row)
+        if int(item.id) == uid:
+            me = row
 
     return {
-        "rows": [me] if me is not None else [],
+        "rows": rows,
         "me": me,
         "friend_count": len(friend_ids),
-        "total": len(ids),
+        "total": len(rows),
     }

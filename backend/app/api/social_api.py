@@ -81,6 +81,6 @@ def search_friends():
 @bp.get("/leaderboard")
 @login_required
 def leaderboard():
-    """GET /leaderboard  排行榜：rows 仅自己一行，不泄露他人积分。"""
+    """GET /leaderboard  全站排行榜：所有用户按积分降序，含自己与他人。"""
     user = current_user()
     return ok(friend_service.leaderboard(user.id))

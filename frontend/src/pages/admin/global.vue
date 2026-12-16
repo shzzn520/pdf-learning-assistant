@@ -326,6 +326,7 @@ const listLoading = ref(false)
 const listError = ref('')
 const refreshing = ref(false)
 /** 每页条数：20/50/100，后端上限 100；切换后列表回到第 1 页 */
+const PAGE_SIZE_OPTIONS = [20, 50, 100]
 const pageSize = ref(20)
 
 /** 打卡详情：点行内展开，按用户 ID 懒加载最近 30 天逐日状态 */
@@ -536,48 +537,68 @@ async function loadOverview(): Promise<void> {
   }
 }
 
+/** 列表请求序号：弱网下先发的请求可能后返回，用序号丢弃过期响应，避免旧结果覆盖新筛选。 */
+let listRequestSeq = 0
+
 async function loadList(kind: EntityKey): Promise<void> {
   if (!authed.value) return
+  const seq = ++listRequestSeq
   const today = todayOnly.value
   listLoading.value = true
   listError.value = ''
   try {
     const size = pageSize.value
-    if (kind === 'users') users.value = await adminApi.users(key.value, keyword.value, users.value.page, today, size)
-    else if (kind === 'courses') courses.value = await adminApi.courses(key.value, keyword.value, courses.value.page, size)
-    else if (kind === 'documents') documents.value = await adminApi.documents(key.value, keyword.value, documents.value.page, size)
-    else if (kind === 'knowledge') knowledge.value = await adminApi.knowledgePoints(key.value, keyword.value, knowledge.value.page, size)
-    else if (kind === 'questions') questions.value = await adminApi.questions(key.value, keyword.value, questions.value.page, size)
-    else if (kind === 'answers') answers.value = await adminApi.answers(key.value, keyword.value, answers.value.page, today, answerFilter.value, size)
+    // 先把结果取到局部变量，确认仍是最新请求后再写入 ref，防止中途被覆盖。
+    let next: unknown
+    if (kind === 'users') next = await adminApi.users(key.value, keyword.value, users.value.page, today, size)
+    else if (kind === 'courses') next = await adminApi.courses(key.value, keyword.value, courses.value.page, size)
+    else if (kind === 'documents') next = await adminApi.documents(key.value, keyword.value, documents.value.page, size)
+    else if (kind === 'knowledge') next = await adminApi.knowledgePoints(key.value, keyword.value, knowledge.value.page, size)
+    else if (kind === 'questions') next = await adminApi.questions(key.value, keyword.value, questions.value.page, size)
+    else if (kind === 'answers') next = await adminApi.answers(key.value, keyword.value, answers.value.page, today, answerFilter.value, size)
     else if (kind === 'checkins') {
       // 打卡只按昵称 + 时间范围，不再传用户 ID（该输入已移除，避免残留值误过滤）
-      checkins.value = await adminApi.checkins(
+      next = await adminApi.checkins(
         key.value, keyword.value, checkins.value.page, today,
         '', rangeFilter.value, size
       )
     }
-    else if (kind === 'friendships') friendships.value = await adminApi.friendships(key.value, keyword.value, friendships.value.page, size)
+    else if (kind === 'friendships') next = await adminApi.friendships(key.value, keyword.value, friendships.value.page, size)
     else if (kind === 'chatConversations') {
-      chatConversations.value = await adminApi.chatConversations(
+      next = await adminApi.chatConversations(
         key.value, keyword.value, chatConversations.value.page,
         userIdFilter.value, convIdFilter.value, rangeFilter.value, size
       )
     } else if (kind === 'chatMessages') {
-      chatMessages.value = await adminApi.chatMessages(
+      next = await adminApi.chatMessages(
         key.value, keyword.value, chatMessages.value.page,
         userIdFilter.value, convIdFilter.value, rangeFilter.value, statusFilter.value, size
       )
     } else if (kind === 'restrictions') {
-      restrictions.value = await adminApi.chatRestrictions(key.value, keyword.value, restrictions.value.page, size)
+      next = await adminApi.chatRestrictions(key.value, keyword.value, restrictions.value.page, size)
     } else {
-      auditLogs.value = await adminApi.auditLogs(
+      next = await adminApi.auditLogs(
         key.value, keyword.value, auditLogs.value.page, '', rangeFilter.value, size
       )
     }
+    // 过期响应直接丢弃：不写数据，也不改 loading（由最新请求负责收尾）。
+    if (seq !== listRequestSeq) return
+    if (kind === 'users') users.value = next as typeof users.value
+    else if (kind === 'courses') courses.value = next as typeof courses.value
+    else if (kind === 'documents') documents.value = next as typeof documents.value
+    else if (kind === 'knowledge') knowledge.value = next as typeof knowledge.value
+    else if (kind === 'questions') questions.value = next as typeof questions.value
+    else if (kind === 'answers') answers.value = next as typeof answers.value
+    else if (kind === 'checkins') checkins.value = next as typeof checkins.value
+    else if (kind === 'friendships') friendships.value = next as typeof friendships.value
+    else if (kind === 'chatConversations') chatConversations.value = next as typeof chatConversations.value
+    else if (kind === 'chatMessages') chatMessages.value = next as typeof chatMessages.value
+    else if (kind === 'restrictions') restrictions.value = next as typeof restrictions.value
+    else auditLogs.value = next as typeof auditLogs.value
   } catch (e) {
-    listError.value = '列表加载失败，请重试'
+    if (seq === listRequestSeq) listError.value = '列表加载失败，请重试'
   } finally {
-    listLoading.value = false
+    if (seq === listRequestSeq) listLoading.value = false
   }
 }
 
@@ -645,7 +666,8 @@ function persistView(): void {
     status: statusFilter.value,
     userId: userIdFilter.value,
     conversationId: convIdFilter.value,
-    page: currentPage.value.page
+    page: currentPage.value.page,
+    size: pageSize.value
   })
 }
 
@@ -664,6 +686,9 @@ function restoreViewState(): void {
   statusFilter.value = def.supportsStatus ? (saved.status || '') : ''
   userIdFilter.value = def.supportsIds ? (saved.userId || '') : ''
   convIdFilter.value = def.supportsConvId ? (saved.conversationId || '') : ''
+  // 每页条数与页码必须一起恢复：只恢复页码不恢复条数，会取到不同数据段。
+  const savedSize = Number(saved.size)
+  if (PAGE_SIZE_OPTIONS.includes(savedSize)) pageSize.value = savedSize
   pageMap.value[def.key].page = Math.max(1, Number(saved.page) || 1)
 }
 
@@ -1028,34 +1053,7 @@ onShow(() => {
       </view>
     </template>
 
-    <!-- 主导航：认证后常驻吸顶，滚到列表中段也能换域 -->
-    <template v-if="authed" #subnav>
-      <view class="adm-nav">
-        <view
-          v-for="item in DOMAINS"
-          :key="item.key"
-          class="adm-nav-item"
-          :class="{ 'is-active': domain === item.key }"
-          @tap="selectDomain(item.key)"
-        >
-          <wd-icon :name="item.icon" size="28rpx" />
-          <text>{{ item.label }}</text>
-        </view>
-      </view>
-      <scroll-view v-if="domain !== 'overview'" class="adm-entities" scroll-x :show-scrollbar="false">
-        <view
-          v-for="item in domainEntities"
-          :key="item.key"
-          class="adm-entity"
-          :class="{ 'is-active': entity === item.key }"
-          @tap="switchEntity(item.key)"
-        >
-          <wd-icon :name="item.icon" size="26rpx" />
-          <text>{{ item.label }}</text>
-          <text class="adm-entity-count">{{ formatCount(entityCounts[item.key]) }}</text>
-        </view>
-      </scroll-view>
-    </template>
+    <!-- 功能区已迁移至正文左侧（见下方 .adm-console），顶栏仅保留标题与全局动作 -->
 
     <!-- ============================ 未认证：密钥登录 ============================ -->
     <view v-if="!authed" class="adm-auth">
@@ -1081,8 +1079,50 @@ onShow(() => {
       </button>
     </view>
 
+    <!-- ================= 认证后：左侧功能菜单 + 右侧主要内容 =================
+         交互完全复用 selectDomain / switchEntity / drillTo，仅调整 DOM 归属：
+         · 左侧 .adm-sidebar 承载一级域 + 二级实体，替代原顶部导航；
+         · 右侧 .adm-content 承载概览与工作区，逻辑分支保持不变。 -->
+    <view v-else class="adm-console">
+      <view class="adm-sidebar">
+        <view class="adm-sidebar-head">
+          <wd-icon name="view-list" size="32rpx" />
+          <text>功能菜单</text>
+        </view>
+        <!-- 一级域：概览 / 用户 / 内容 / 学习 / 互动 -->
+        <view class="adm-domain-list">
+          <view
+            v-for="item in DOMAINS"
+            :key="item.key"
+            class="adm-domain"
+            :class="{ 'is-active': domain === item.key }"
+            @tap="selectDomain(item.key)"
+          >
+            <wd-icon :name="item.icon" size="30rpx" />
+            <text class="adm-domain-text">{{ item.label }}</text>
+            <wd-icon v-if="domain === item.key" name="arrow-right" size="22rpx" class="adm-domain-arrow" />
+          </view>
+        </view>
+        <!-- 二级实体：所选域下的数据条目，竖向列表替代原横向滚动条 -->
+        <view v-if="domain !== 'overview'" class="adm-entity-side">
+          <view class="adm-side-label">数据条目</view>
+          <view
+            v-for="item in domainEntities"
+            :key="item.key"
+            class="adm-entity-side-item"
+            :class="{ 'is-active': entity === item.key }"
+            @tap="switchEntity(item.key)"
+          >
+            <wd-icon :name="item.icon" size="26rpx" />
+            <text class="adm-entity-side-text">{{ item.label }}</text>
+            <text class="adm-entity-side-count">{{ formatCount(entityCounts[item.key]) }}</text>
+          </view>
+        </view>
+      </view>
+
+      <view class="adm-content">
     <!-- ============================ 概览 ============================ -->
-    <template v-else-if="domain === 'overview'">
+    <template v-if="domain === 'overview'">
       <admin-state
         v-if="overviewError && !overview"
         state="error"
@@ -1673,6 +1713,8 @@ onShow(() => {
         </admin-section>
       </view>
     </template>
+      </view><!-- /adm-content -->
+    </view><!-- /adm-console -->
 
     <!-- 危险操作确认 -->
     <admin-confirm

@@ -3,6 +3,7 @@
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional
 
+from ..clock import local_day_bounds, local_today
 from ..errors import BizError, ErrorCode
 from ..extensions import db
 from ..models import AnswerRecord, Document, KnowledgePoint, Question, ReviewTask, utcnow
@@ -67,10 +68,11 @@ def today_tasks(user_id: int) -> Dict[str, List[dict]]:
     额外返回 upcoming，让前端能展示「明天/3 天后要复习什么」，
     避免用户以为复习计划没有生效（AC-07 的可解释性）。
     """
-    now = utcnow()
-    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    day_end = day_start + timedelta(days=1)
-    horizon = day_start + timedelta(days=7)
+    # 「今日/逾期/即将到期」必须按北京时间（UTC+8）的自然日切分。
+    # 此前用 utcnow() 的 UTC 零点，在 UTC+8 的 00:00–08:00 之间会把
+    # 本地次日的复习任务误判进「今日」，与 clock.py 的既定口径不一致。
+    day_start, day_end = local_day_bounds(local_today())
+    horizon = day_end + timedelta(days=6)
 
     tasks = db.session.execute(
         db.select(ReviewTask)

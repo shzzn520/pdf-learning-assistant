@@ -29,6 +29,8 @@ import type {
   AdminUser,
   AnswerDetails,
   AnswerResult,
+  AvatarResult,
+  ChangePasswordResult,
   AskResult,
   CheckinDates,
   ChatConversation,
@@ -76,7 +78,8 @@ import type {
   StatsSummary,
   StudyReport,
   TutorSession,
-  UploadResult
+  UploadResult,
+  User
 } from '../types/api'
 
 /**
@@ -181,7 +184,21 @@ export const authApi = {
     post<LoginData>('/auth/login', { nickname, password }),
   /** 微信登录：code → { token, user } */
   wechatLogin: (code: string, nickname?: string, avatarUrl?: string) =>
-    post<LoginData>('/auth/wechat-login', { code, nickname, avatar_url: avatarUrl })
+    post<LoginData>('/auth/wechat-login', { code, nickname, avatar_url: avatarUrl }),
+  /** 当前用户资料：个人中心 onShow 同步头像等，避免本地缓存陈旧 */
+  me: () => get<{ user: User }>('/auth/me'),
+  /** 修改密码：验旧改新，当前 token 保持有效 */
+  changePassword: (oldPassword: string, newPassword: string) =>
+    post<ChangePasswordResult>('/auth/change-password', {
+      old_password: oldPassword,
+      new_password: newPassword
+    }),
+  /** 上传头像：H5 传原生 File，小程序传 chooseImage 的临时路径 */
+  uploadAvatar: (filePath: string, nativeFile?: File) =>
+    upload<AvatarResult>('/auth/avatar', filePath, {}, nativeFile),
+  /** 修改昵称：昵称同时是本地账号登录标识，改后旧昵称不能登录 */
+  updateNickname: (nickname: string) =>
+    post<{ user: User }>('/auth/nickname', { nickname })
 }
 
 export const courseApi = {

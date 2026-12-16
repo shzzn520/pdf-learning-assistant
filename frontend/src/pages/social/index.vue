@@ -305,24 +305,51 @@ function openChat(item: Friend): void {
       </FadeIn>
     </template>
 
-    <!-- 排行榜 -->
+    <!-- 排行榜：我的名次 + 全站完整榜单 -->
     <template v-else>
       <FadeIn :trigger="pageTick" :delay="220">
-        <view v-if="board.friend_count === 0" class="rank-hint">还没有好友，添加后一起比积分</view>
-        <view v-if="!board.me" class="card empty">
+        <view v-if="!board.rows.length" class="card empty">
           <wd-icon name="chart-bar" size="72rpx" color="#dfe3ee" />
           <text>暂无排名</text>
         </view>
-        <view v-else class="card rank-card">
-          <view class="rank-card-hero">
-            <view class="rank-card-rank">{{ myRankText }}</view>
-            <view class="rank-card-sub">共 {{ board.total }} 人参与 · 好友 {{ board.friend_count }} 人</view>
+        <template v-else>
+          <view class="card rank-card">
+            <view class="rank-card-hero">
+              <view class="rank-card-rank">{{ myRankText }}</view>
+              <view class="rank-card-sub">共 {{ board.total }} 人参与 · 好友 {{ board.friend_count }} 人</view>
+            </view>
+            <view class="rank-card-points">
+              <text>我的积分</text>
+              <text class="rank-card-num">{{ points.points }} 分</text>
+            </view>
           </view>
-          <view class="rank-card-points">
-            <text>我的积分</text>
-            <text class="rank-card-num">{{ points.points }} 分</text>
+
+          <!-- 全站榜单：按积分降序，自己的行高亮，好友带标记 -->
+          <view class="card rank-board">
+            <view class="rank-board-head">
+              <text class="rank-board-title">全站积分榜</text>
+              <text class="rank-board-sub">实时更新</text>
+            </view>
+            <view
+              v-for="row in board.rows"
+              :key="row.user_id"
+              class="rank-row"
+              :class="{ 'rank-row-self': row.is_self }"
+            >
+              <view class="rank-no" :class="'rank-no-' + row.rank">{{ row.rank }}</view>
+              <view class="avatar avatar-sm rank-avatar">{{ (row.nickname || '?').slice(0, 1) }}</view>
+              <view class="rank-person">
+                <view class="rank-name">
+                  {{ row.nickname }}
+                  <text v-if="row.is_self" class="rank-tag rank-tag-self">我</text>
+                  <text v-else-if="row.is_friend" class="rank-tag rank-tag-friend">好友</text>
+                </view>
+                <view class="rank-meta">学习 {{ row.study_days }} 天</view>
+              </view>
+              <text class="rank-row-points">{{ row.points }}<text class="rank-unit"> 分</text></text>
+            </view>
           </view>
-        </view>
+        </template>
       </FadeIn>
     </template>
 
@@ -358,17 +385,8 @@ function openChat(item: Friend): void {
 .hero-rank { font-size: 34rpx; font-weight: 700; }
 .hero-sub { font-size: 22rpx; opacity: 0.75; margin-top: 8rpx; }
 
-.rank-hint {
-  padding: 18rpx 24rpx;
-  border-radius: 12rpx;
-  background: $warning-light;
-  color: #92400e;
-  font-size: 23rpx;
-  margin-bottom: 18rpx;
-}
-
-/* 排行榜只展示自己的名次与规模，不展示他人信息 */
-.rank-card { padding: 28rpx 32rpx; }
+/* 排行榜：自己的名次卡片 + 全站公开榜单 */
+.rank-card { padding: 28rpx 32rpx; margin-bottom: 18rpx; }
 .rank-card-hero { text-align: center; padding-bottom: 24rpx; border-bottom: 1rpx solid $border; }
 .rank-card-rank { font-size: 52rpx; font-weight: 700; color: $primary; }
 .rank-card-sub { margin-top: 10rpx; font-size: 24rpx; color: $text-muted; }
@@ -381,6 +399,43 @@ function openChat(item: Friend): void {
   color: $text-secondary;
 }
 .rank-card-num { font-size: 32rpx; font-weight: 700; color: $primary; }
+
+/* 全站榜单行：名次宽度固定，昵称可省略，避免长昵称挤掉积分列 */
+.rank-board { padding: 8rpx 24rpx 12rpx; }
+.rank-board-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 22rpx 8rpx 18rpx; border-bottom: 1rpx solid $border-light;
+}
+.rank-board-title { font-size: 28rpx; font-weight: 700; color: $text-main; }
+.rank-board-sub { font-size: 22rpx; color: $text-muted; }
+.rank-row {
+  display: flex; align-items: center; gap: 16rpx;
+  padding: 18rpx 8rpx; border-bottom: 1rpx solid $border-light;
+}
+.rank-row:last-child { border-bottom: 0; }
+.rank-row-self { background: $primary-lighter; border-radius: 12rpx; }
+.rank-no {
+  flex-shrink: 0; width: 48rpx; text-align: center;
+  font-size: 26rpx; font-weight: 700; color: $text-faint;
+}
+.rank-no-1 { color: $warning; }
+.rank-no-2 { color: $text-secondary; }
+.rank-no-3 { color: #9a3412; }
+.rank-avatar { flex-shrink: 0; }
+.rank-person { flex: 1; min-width: 0; }
+.rank-name {
+  font-size: 26rpx; font-weight: 600; color: $text-main;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.rank-meta { margin-top: 6rpx; font-size: 21rpx; color: $text-muted; }
+.rank-tag {
+  display: inline-block; margin-left: 8rpx; padding: 2rpx 10rpx;
+  border-radius: 999rpx; font-size: 19rpx; font-weight: 600; vertical-align: middle;
+}
+.rank-tag-self { background: $primary-light; color: $primary; }
+.rank-tag-friend { background: $success-light; color: $success; }
+.rank-row-points { flex-shrink: 0; font-size: 28rpx; font-weight: 700; color: $primary; }
+.rank-unit { font-size: 20rpx; font-weight: 400; color: $text-muted; }
 
 .tabs {
   position: relative;

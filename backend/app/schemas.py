@@ -105,6 +105,27 @@ class PasswordLoginIn(BaseSchema):
         return value
 
 
+class ChangePasswordIn(BaseSchema):
+    """修改密码：校验原密码，新密码 6-64 位，与注册规则一致。"""
+
+    old_password: str = Field(min_length=1, max_length=64)
+    new_password: str = Field(min_length=6, max_length=64)
+
+
+class UpdateNicknameIn(BaseSchema):
+    """修改昵称：昵称同时是本地账号登录标识，长度规则与注册一致（1-32）。"""
+
+    nickname: str = Field(min_length=1, max_length=32)
+
+    @field_validator("nickname")
+    @classmethod
+    def nickname_not_blank(cls, value: str) -> str:
+        value = (value or "").strip()
+        if not value:
+            raise ValueError("昵称不能为空")
+        return value
+
+
 class CourseCreateIn(BaseSchema):
     name: str = Field(min_length=1, max_length=150)
     description: Optional[str] = None

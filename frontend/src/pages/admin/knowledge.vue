@@ -295,6 +295,8 @@ onLoad((options: Record<string, string>) => {
 </template>
 
 <style scoped lang="scss">
+/* 后台专属配色：与 admin.scss 同源（B站深粉，AA 达标） */
+$primary: #d12e5e;
 .kp-content {
   margin-top: $sp-3;
   font-size: $fs-small;

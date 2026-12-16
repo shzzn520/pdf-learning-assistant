@@ -32,7 +32,10 @@ def upload():
 def create_from_text():
     """POST /documents/text  json: { course_id, content }"""
     user = current_user()
-    payload = request.get_json(silent=True) or {}
+    payload = request.get_json(silent=True)
+    # 请求体必须是 JSON 对象；传数组/字符串会让 payload.get 抛 AttributeError → 500。
+    if not isinstance(payload, dict):
+        raise BizError(ErrorCode.VALIDATION, "请求体必须是 JSON 对象", 422)
 
     course_id_raw = str(payload.get("course_id") or "").strip()
     if not course_id_raw.isdigit():

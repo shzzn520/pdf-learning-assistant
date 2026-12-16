@@ -23,6 +23,8 @@ export interface AdminViewState {
   userId: string
   conversationId: string
   page: number
+  /** 每页条数（20/50/100）：与页码同时恢复，否则刷新后第 2 页会取到不同数据段 */
+  size?: number
 }
 
 let viewState: AdminViewState | null = null

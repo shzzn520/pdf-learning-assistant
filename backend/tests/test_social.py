@@ -15,18 +15,6 @@ def _user_id(app, nickname):
         ).scalar_one()
 
 
-def _numeric_values(node):
-    """递归收集响应中的数值，用于断言他人积分没有出现在任何字段。"""
-    if isinstance(node, dict):
-        for value in node.values():
-            yield from _numeric_values(value)
-    elif isinstance(node, list):
-        for value in node:
-            yield from _numeric_values(value)
-    elif isinstance(node, (int, float)) and not isinstance(node, bool):
-        yield node
-
-
 def _make_task(app, nickname):
     """直接建一条待复习任务，避开 AI 解析以便专注测试积分链路。"""
     with app.app_context():
@@ -190,15 +178,30 @@ def test_search_numeric_keyword_matches_nickname_too(client, auth, app):
     assert any(item["user_id"] == numeric_id for item in by_id)
 
 
-def test_leaderboard_includes_self_and_friends_sorted_by_points(client, auth, other_auth, app):
-    """排行榜 rows 只有自己一行，他人积分不出现在任何响应字段。"""
+def test_search_escapes_like_wildcards(client, auth, other_auth, app):
+    """LIKE 通配符必须转义：搜 "%" 或 "_" 不能变成「匹配全部用户」。"""
+    client.post(f"{API}/auth/test-login", json={"nickname": "通配符甲"})
+    client.post(f"{API}/auth/test-login", json={"nickname": "通配符乙"})
+
+    percent = client.get(f"{API}/friends/search?keyword=%25", headers=auth).get_json()["data"]
+    underscore = client.get(f"{API}/friends/search?keyword=_", headers=auth).get_json()["data"]
+
+    # 没有任何昵称包含字面量 % 或 _，两个通配符都应搜不到人（而非返回全部）
+    assert percent == []
+    assert underscore == []
+
+
+def test_leaderboard_contains_all_users_sorted_by_points(client, auth, other_auth, app):
+    """全站排行榜：两人均在榜，按积分排序，好友标记只在确认后生效。"""
     me_id = _user_id(app, "答辩同学")
     other = _user_id(app, "另一位同学")
     client.post(f"{API}/friends", json={"friend_id": other}, headers=auth)
-    # 待确认阶段不计入好友
+    # 待确认阶段：两人都在全站榜单上，但互不标记为好友
     pending_board = client.get(f"{API}/leaderboard", headers=auth).get_json()["data"]
-    assert pending_board["total"] == 1
+    assert pending_board["total"] == 2
     assert pending_board["friend_count"] == 0
+    assert [row["user_id"] for row in pending_board["rows"]] == [me_id, other]
+    assert all(row["is_friend"] is False for row in pending_board["rows"])
     client.post(f"{API}/friends/{me_id}/accept", headers=other_auth)
 
     # 直接设置余额模拟不同学习进度（测试链路本身另有用例覆盖）
@@ -210,29 +213,27 @@ def test_leaderboard_includes_self_and_friends_sorted_by_points(client, auth, ot
         db.session.commit()
 
     data = client.get(f"{API}/leaderboard", headers=auth).get_json()["data"]
-    assert len(data["rows"]) == 1
-    assert data["rows"][0]["user_id"] == me_id
     assert data["friend_count"] == 1
     assert data["total"] == 2
+    assert [row["user_id"] for row in data["rows"]] == [other, me_id]
+    assert [row["rank"] for row in data["rows"]] == [1, 2]
+    assert [row["points"] for row in data["rows"]] == [80, 35]
     assert data["me"]["rank"] == 2
     assert data["me"]["points"] == 35
     assert data["me"]["is_self"] is True
-    assert data["rows"][0]["rank"] == 2
-    assert data["rows"][0]["points"] == 35
-    assert 80 not in list(_numeric_values(data))   # 他人积分不泄露
+    assert data["rows"][0]["is_friend"] is True
+    assert data["rows"][1]["is_friend"] is False   # 自己这一行不标记为好友
 
-    # 对方视角同样只有自己一行
+    # 对方视角：名次与好友标记各自正确，同一份榜单数据
     other_board = client.get(f"{API}/leaderboard", headers=other_auth).get_json()["data"]
-    assert len(other_board["rows"]) == 1
-    assert other_board["rows"][0]["user_id"] == other
-    assert other_board["total"] == 2
+    assert [row["user_id"] for row in other_board["rows"]] == [other, me_id]
     assert other_board["me"]["rank"] == 1
     assert other_board["me"]["points"] == 80
-    assert 35 not in list(_numeric_values(other_board))
+    assert other_board["rows"][1]["is_friend"] is True
 
 
-def test_leaderboard_does_not_leak_pending_friend_points(client, auth, other_auth, app):
-    """单方加好友未确认前，排行榜不得泄露对方积分。"""
+def test_leaderboard_keeps_pending_friend_visible_without_friend_flag(client, auth, other_auth, app):
+    """全站榜单对未成为好友的用户同样可见，但不标记 is_friend。"""
     me_id = _user_id(app, "答辩同学")
     other = _user_id(app, "另一位同学")
     with app.app_context():
@@ -244,12 +245,12 @@ def test_leaderboard_does_not_leak_pending_friend_points(client, auth, other_aut
 
     client.post(f"{API}/friends", json={"friend_id": other}, headers=auth)
     data = client.get(f"{API}/leaderboard", headers=auth).get_json()["data"]
-    assert data["total"] == 1
+    assert data["total"] == 2
     assert data["friend_count"] == 0
-    assert len(data["rows"]) == 1
-    assert data["rows"][0]["user_id"] == me_id
+    assert [row["user_id"] for row in data["rows"]] == [other, me_id]
+    assert data["rows"][0]["points"] == 999
+    assert data["rows"][0]["is_friend"] is False
     assert data["me"]["points"] == 12
-    assert 999 not in list(_numeric_values(data))
 
 
 def test_focus_points_enter_unified_ledger(client, auth, app):

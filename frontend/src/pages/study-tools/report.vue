@@ -14,6 +14,16 @@ const maxDaily = computed(() => Math.max(1, ...(report.value?.daily || []).map((
 /** 有答题记录的天数，用于空态提示。 */
 const activeDays = computed(() => (report.value?.daily || []).filter((d) => d.answered > 0).length)
 
+/**
+ * 日期标签密度。
+ * 30 个 MM-DD 标签在 480px 应用列里每个约 40px，全显会相互压叠、
+ * 并把 flex 列撑破卡片右边界；按区间抽样显示即可，末日日期在页脚区间里也有。
+ */
+const labelStep = computed(() => (days.value === 30 ? 6 : days.value === 14 ? 3 : 1))
+function isLabelShown(index: number): boolean {
+  return index % labelStep.value === 0
+}
+
 async function load(): Promise<void> {
   loading.value = true
   try {
@@ -67,7 +77,7 @@ onPullDownRefresh(async () => {
           <text class="stat-label">正确率</text>
         </view>
         <view class="stat">
-          <text class="stat-num">{{ report.review.completion_rate * 100 }}%</text>
+          <text class="stat-num">{{ (report.review.completion_rate * 100).toFixed(1) }}%</text>
           <text class="stat-label">复习完成率</text>
         </view>
         <view class="stat">
@@ -80,14 +90,14 @@ onPullDownRefresh(async () => {
         <view class="section-title">每日答题</view>
         <view v-if="!activeDays" class="empty-hint">这段时间还没有答题记录，先去做一组练习吧。</view>
         <view v-else class="chart">
-          <view v-for="item in report.daily" :key="item.date" class="bar-col">
+          <view v-for="(item, index) in report.daily" :key="item.date" class="bar-col">
             <view class="bar-track">
               <view
                 class="bar"
                 :style="{ height: Math.round(item.answered / maxDaily * 100) + '%' }"
               />
             </view>
-            <text class="bar-label">{{ item.date.slice(5) }}</text>
+            <text class="bar-label">{{ isLabelShown(index) ? item.date.slice(5) : '' }}</text>
           </view>
         </view>
       </view>
@@ -129,10 +139,18 @@ onPullDownRefresh(async () => {
 .section-title { font-size: 28rpx; font-weight: 600; color: $text-main; margin-bottom: 16rpx; }
 .empty-hint { color: $text-muted; font-size: 24rpx; padding: 16rpx 0; }
 .chart { display: flex; align-items: flex-end; gap: 6rpx; height: 240rpx; }
-.bar-col { flex: 1; display: flex; flex-direction: column; align-items: center; height: 100%; }
-.bar-track { flex: 1; width: 100%; display: flex; align-items: flex-end; justify-content: center; }
+/* min-width:0 是关键：flex 子项默认以内容最小宽度为下限，
+   30/14 天的日期标签会把每列撑宽，最终整行溢出卡片。 */
+.bar-col { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; height: 100%; }
+.bar-track { flex: 1; width: 100%; min-width: 0; display: flex; align-items: flex-end; justify-content: center; }
 .bar { width: 60%; min-height: 4rpx; border-radius: 8rpx 8rpx 0 0; background: $primary; }
-.bar-label { margin-top: 8rpx; font-size: 18rpx; color: $text-muted; }
+.bar-label {
+  margin-top: 8rpx;
+  font-size: 18rpx;
+  color: $text-muted;
+  white-space: nowrap; /* 不折行：两行标签会挤高整行，且窄列根本放不下 MM-DD */
+  line-height: 1.4;
+}
 .weak-row { display: flex; align-items: center; gap: 16rpx; padding: 14rpx 0; border-bottom: 1rpx solid $border-light; }
 .weak-row:last-child { border-bottom: 0; }
 .rank { width: 40rpx; height: 40rpx; line-height: 40rpx; text-align: center; border-radius: 12rpx; background: rgba(15, 118, 110, 0.1); color: $primary; font-size: 22rpx; }

@@ -277,6 +277,15 @@ def test_create_document_from_text_requires_course(client, auth):
     assert resp.get_json()["code"] != 0
 
 
+def test_create_document_from_text_rejects_non_object_body(client, auth):
+    """请求体是 JSON 数组时应 422，而不是因 .get 属性错误返回 500。"""
+    resp = client.post(
+        "/api/v1/documents/text", json=["not", "an", "object"], headers=auth
+    )
+    assert resp.status_code == 422
+    assert resp.get_json()["code"] != 0
+
+
 def test_create_document_from_text_checks_ownership(client, auth, other_auth):
     """不能往别人的课程里塞文本。"""
     cid = _course_id(client, auth)

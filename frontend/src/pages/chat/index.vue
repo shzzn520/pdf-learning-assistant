@@ -44,6 +44,15 @@ let timer: ReturnType<typeof setInterval> | null = null
 let scrollTo = ref('')
 let fetching = false
 
+/**
+ * 是否跟随到底部。
+ * - 用户往上翻看历史时置 false，轮询刷新不再把人拽回底部；
+ * - 用户滚回底部（触底事件）或自己发消息时恢复 true。
+ */
+const atBottom = ref(true)
+/** 上一次 scrollTop，用于识别「向上滚动」；两端的 scroll 事件都带 scrollTop */
+let lastScrollTop = 0
+
 /** 按时间升序展示：自己靠右，对方靠左 */
 const sorted = computed(() => messages.value)
 
@@ -149,21 +158,57 @@ function formatTime(iso: string | null): string {
   return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
-async function loadHistory(): Promise<void> {
+/** 消息列表是否与上一轮一致（长度 + 逐条 id 与已读态） */
+function sameMessages(a: ChatMessage[], b: ChatMessage[]): boolean {
+  if (a.length !== b.length) return false
+  // 已读态可能在中间批量变化（对方一次读多条），必须逐条比对；
+  // 单次最多 500 条、3 秒一次，这点开销可忽略。
+  for (let i = 0; i < a.length; i++) {
+    if (a[i].id !== b[i].id || a[i].is_read !== b[i].is_read) return false
+  }
+  return true
+}
+
+/**
+ * 拉取历史消息（轮询与首次进入共用）。
+ * @param forceFollow 强制滚到底：首次进入、自己刚发完消息时用
+ */
+async function loadHistory(forceFollow = false): Promise<void> {
   if (!conversationId.value) return
   // 防止并发重复请求：上一轮未结束时直接跳过
   if (fetching) return
   fetching = true
   try {
     const data = await chatApi.history(conversationId.value)
-    messages.value = data.messages
     errorText.value = ''
-    scrollToBottom()
+    // 内容没变时不替换数组：每 3 秒无条件换引用会触发重排，
+    // 表现为滚动位置抖动，正是原先「对话被拉走/断开」的体感来源之一。
+    if (!sameMessages(messages.value, data.messages)) {
+      messages.value = data.messages
+    }
+    // 只在用户本来就在底部（或强制）时才跟随，往上翻历史时保持当前位置
+    if (forceFollow || atBottom.value) scrollToBottom()
   } catch (e) {
     errorText.value = '消息加载失败，请下拉重试'
   } finally {
     fetching = false
   }
+}
+
+/**
+ * 消息区滚动：只有「向上回看」才暂停跟随。
+ * 向下回到底部交给 @scrolltolower（带 lower-threshold 容差）恢复，
+ * 这样两端都不需要知道可视区高度，避免平台差异。
+ */
+function onMsgScroll(e: { detail?: { scrollTop?: number } }): void {
+  const top = Number(e?.detail?.scrollTop) || 0
+  if (top < lastScrollTop - 4) atBottom.value = false
+  lastScrollTop = top
+}
+
+/** 触底（含阈值）→ 恢复自动跟随 */
+function onMsgReachBottom(): void {
+  atBottom.value = true
 }
 
 function scrollToBottom(): void {
@@ -183,6 +228,8 @@ async function send(): Promise<void> {
     messages.value.push(saved)
     draft.value = ''
     cursorPos.value = 0
+    // 自己发消息是明确的「回到最新」意图：恢复跟随并滚到底
+    atBottom.value = true
     scrollToBottom()
   } catch (e) {
     errorText.value = '发送失败，请重试'
@@ -204,7 +251,7 @@ onLoad(async (options) => {
     conversationId.value = data.conversation_id
     peer.value = data.peer
     uni.setNavigationBarTitle({ title: data.peer.nickname || '聊天' })
-    await loadHistory()
+    await loadHistory(true)
     loading.value = false
     startPolling()
   } catch (e) {
@@ -251,6 +298,9 @@ onUnmounted(() => {
       scroll-y
       :scroll-into-view="scrollTo"
       :scroll-with-animation="true"
+      :lower-threshold="80"
+      @scroll="onMsgScroll"
+      @scrolltolower="onMsgReachBottom"
     >
       <view v-if="loading" class="state-box">正在打开会话…</view>
       <view v-else-if="errorText && !messages.length" class="state-box err">{{ errorText }}</view>
@@ -345,12 +395,31 @@ onUnmounted(() => {
 .chat-page {
   display: flex;
   flex-direction: column;
+  /* 本页同时带 .page 类，必须抵消掉它的内边距与 min-height：
+     聊天页要求「消息区自己滚动、输入区贴底」，任何父级 padding 都会
+     让 height 变成 100vh + padding，把输入区顶出视口。 */
+  padding: 0;
+  min-height: 0;
   height: 100vh;
+  /* #ifdef H5 */
+  /* H5 的 100vh 含浏览器工具栏与 uni 导航栏，需扣掉 --window-top；
+     否则整页比视口高 44px，出现「输入区被挤到屏幕外」的断裂。
+     dvh 兼容移动浏览器地址栏伸缩。 */
+  height: calc(100vh - var(--window-top, 0px) - var(--window-bottom, 0px));
+  height: calc(100dvh - var(--window-top, 0px) - var(--window-bottom, 0px));
+  /* 滚动只允许发生在消息区内部，禁止页面级滚动 */
+  overflow: hidden;
+  /* #endif */
   background: $bg-muted;
 }
 
 .msg-scroll {
-  flex: 1;
+  /* flex-basis 取 0 并允许收缩：scroll-view 的高度必须由 flex 计算得出，
+     其内部 .uni-scroll-view 才有确定的 100% 高度可滚动。
+     min-height: 0 是关键——默认 auto 会以内容高度为下限，导致容器被
+     消息撑破、整页滚动，输入区与消息列表视觉上「断开」。 */
+  flex: 1 1 0;
+  min-height: 0;
   padding: 24rpx 24rpx 0;
   box-sizing: border-box;
 }
@@ -504,13 +573,21 @@ onUnmounted(() => {
 }
 
 .emoji-panel {
-  flex-shrink: 0;
+  /* 面板整体允许在空间不足时被压缩（原 flex-shrink: 0 会把面板顶出视口）；
+     压缩只发生在表情网格上，tab 行保持完整。 */
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 55vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   background: $bg-card;
   border-top: 1rpx solid $border-light;
   padding-bottom: env(safe-area-inset-bottom);
 }
 
 .emoji-tabs {
+  flex-shrink: 0;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -534,6 +611,10 @@ onUnmounted(() => {
 }
 
 .emoji-grid {
+  /* 高度由 flex 分配：空间够时按 420rpx，不够时收缩并在组件内部滚动，
+     避免固定高度把表情面板底部推出视口。 */
+  flex: 1 1 auto;
+  min-height: 0;
   height: 420rpx;
   padding: 8rpx 12rpx 16rpx;
   box-sizing: border-box;
