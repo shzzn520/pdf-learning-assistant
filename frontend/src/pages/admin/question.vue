@@ -161,133 +161,137 @@ onLoad((options: Record<string, string>) => {
     />
 
     <template v-else-if="detail">
-      <!-- 题目内容 -->
-      <admin-section title="题目内容">
-        <view class="adm-tags">
-          <admin-tag :text="typeText(detail.question_type)" tone="primary" />
-          <admin-tag :text="difficultyMeta(detail.difficulty).text" :tone="difficultyMeta(detail.difficulty).tone" />
-          <admin-tag :text="sourceMeta(detail.source_type).text" :tone="sourceMeta(detail.source_type).tone" />
-        </view>
-
-        <view class="adm-stem">{{ detail.question_text }}</view>
-
-        <view v-if="options.length" class="adm-options">
-          <view
-            v-for="opt in options"
-            :key="opt.key"
-            class="adm-option"
-            :class="{ 'is-answer': isAnswerOption(opt.key, opt.text) }"
-          >
-            <text class="adm-opt-key">{{ opt.key }}</text>
-            <text class="adm-opt-text">{{ opt.text }}</text>
+      <view class="adm-detail">
+        <!-- 题目内容 -->
+        <admin-section title="题目内容">
+          <view class="adm-tags">
+            <admin-tag :text="typeText(detail.question_type)" tone="primary" />
+            <admin-tag :text="difficultyMeta(detail.difficulty).text" :tone="difficultyMeta(detail.difficulty).tone" />
+            <admin-tag :text="sourceMeta(detail.source_type).text" :tone="sourceMeta(detail.source_type).tone" />
           </view>
-        </view>
 
-        <view class="adm-answer">
-          <text class="adm-meta-k">参考答案</text>
-          <text class="adm-answer-val">{{ detail.answer_text || '—' }}</text>
-        </view>
-        <view v-if="detail.explanation" class="adm-note">{{ detail.explanation }}</view>
-      </admin-section>
+          <view class="adm-stem">{{ detail.question_text }}</view>
 
-      <!-- 归属与统计 -->
-      <admin-section title="归属与统计">
-        <view class="adm-meta" style="margin-top: 0; border-top: 0">
-          <view class="adm-meta-row">
-            <text class="adm-meta-k">知识点</text>
-            <text class="adm-meta-v">
-              {{ detail.knowledge_point.title }}（{{ pageRange(detail.knowledge_point.page_start, detail.knowledge_point.page_end) || '—' }}）
-            </text>
+          <view v-if="options.length" class="adm-options">
+            <view
+              v-for="opt in options"
+              :key="opt.key"
+              class="adm-option"
+              :class="{ 'is-answer': isAnswerOption(opt.key, opt.text) }"
+            >
+              <text class="adm-opt-key">{{ opt.key }}</text>
+              <text class="adm-opt-text">{{ opt.text }}</text>
+            </view>
           </view>
-          <view class="adm-meta-row">
-            <text class="adm-meta-k">文档 / 课程</text>
-            <text class="adm-meta-v">{{ detail.document.filename }} / {{ detail.course.name }}</text>
+
+          <view class="adm-answer">
+            <text class="adm-meta-k">参考答案</text>
+            <text class="adm-answer-val">{{ detail.answer_text || '—' }}</text>
           </view>
-          <view class="adm-meta-row">
-            <text class="adm-meta-k">所属用户</text>
-            <text class="adm-meta-v">{{ detail.owner }}</text>
-          </view>
-        </view>
+          <view v-if="detail.explanation" class="adm-note">{{ detail.explanation }}</view>
+        </admin-section>
 
-        <view class="adm-plain-grid" style="margin-top: 24rpx">
-          <view class="adm-plain">
-            <text class="adm-plain-num">{{ detail.stats.answers }}</text>
-            <text class="adm-plain-label">作答次数</text>
-          </view>
-          <view class="adm-plain">
-            <text class="adm-plain-num t-success">{{ detail.stats.correct }}</text>
-            <text class="adm-plain-label">答对</text>
-          </view>
-          <view class="adm-plain">
-            <text class="adm-plain-num t-danger">{{ detail.stats.wrong }}</text>
-            <text class="adm-plain-label">答错</text>
-          </view>
-        </view>
-
-        <view class="stat-track">
-          <view class="stat-track-fill" :style="{ width: `${accuracy}%` }" />
-        </view>
-        <view class="adm-result">
-          <text>正确率 {{ percent(detail.stats.accuracy) }}</text>
-          <text>涉及 {{ detail.stats.users }} 名用户</text>
-        </view>
-      </admin-section>
-
-      <!-- 作答记录 -->
-      <admin-section title="作答记录" :count="page.total">
-        <view class="adm-filters">
-          <view class="adm-chip" :class="{ 'is-active': filter === '' }" @tap="setFilter('')">全部</view>
-          <view class="adm-chip is-ok" :class="{ 'is-active': filter === '1' }" @tap="setFilter('1')">答对</view>
-          <view class="adm-chip is-bad" :class="{ 'is-active': filter === '0' }" @tap="setFilter('0')">答错</view>
-        </view>
-
-        <view v-if="hasFilters" class="adm-active-bar">
-          <text>已筛选：{{ filter === '1' ? '仅答对' : '仅答错' }}</text>
-          <text class="adm-active-clear" @tap="clearFilter">清除筛选</text>
-        </view>
-
-        <admin-state v-if="listLoading && !page.items.length" state="loading" :rows="3" />
-        <admin-state
-          v-else-if="listError"
-          state="error"
-          title="作答记录加载失败"
-          desc="网络或服务异常，重试即可恢复"
-          action-text="重试"
-          @action="loadAnswers"
-        />
-        <admin-state
-          v-else-if="!page.items.length"
-          state="empty"
-          :title="hasFilters ? '没有符合条件的作答' : '暂无作答记录'"
-          :desc="hasFilters ? '可以切换筛选条件查看全部' : '还没有人作答过这道题'"
-          :action-text="hasFilters ? '清除筛选' : ''"
-          @action="clearFilter"
-        />
-
-        <view v-else class="adm-rows">
-          <view v-for="row in page.items" :key="row.id" class="adm-row">
-            <view class="adm-row-main">
-              <view class="adm-row-title">
-                <text class="adm-row-title-text">{{ row.nickname }}</text>
-                <admin-tag :text="row.is_correct ? '答对' : '答错'" :tone="row.is_correct ? 'success' : 'danger'" />
-                <text class="adm-row-id">#{{ row.id }}</text>
+        <view class="adm-detail-side">
+          <!-- 归属与统计 -->
+          <admin-section title="归属与统计">
+            <view class="adm-meta" style="margin-top: 0; border-top: 0">
+              <view class="adm-meta-row">
+                <text class="adm-meta-k">知识点</text>
+                <text class="adm-meta-v">
+                  {{ detail.knowledge_point.title }}（{{ pageRange(detail.knowledge_point.page_start, detail.knowledge_point.page_end) || '—' }}）
+                </text>
               </view>
-              <view class="adm-row-metrics">
-                <text class="adm-metric">作答 <text class="adm-metric-num">{{ row.user_answer || '未作答' }}</text></text>
-                <text class="adm-metric">{{ fromNow(row.answered_at) }}</text>
+              <view class="adm-meta-row">
+                <text class="adm-meta-k">文档 / 课程</text>
+                <text class="adm-meta-v">{{ detail.document.filename }} / {{ detail.course.name }}</text>
+              </view>
+              <view class="adm-meta-row">
+                <text class="adm-meta-k">所属用户</text>
+                <text class="adm-meta-v">{{ detail.owner }}</text>
+              </view>
+            </view>
+
+            <view class="adm-plain-grid" style="margin-top: 24rpx">
+              <view class="adm-plain">
+                <text class="adm-plain-num">{{ detail.stats.answers }}</text>
+                <text class="adm-plain-label">作答次数</text>
+              </view>
+              <view class="adm-plain">
+                <text class="adm-plain-num t-success">{{ detail.stats.correct }}</text>
+                <text class="adm-plain-label">答对</text>
+              </view>
+              <view class="adm-plain">
+                <text class="adm-plain-num t-danger">{{ detail.stats.wrong }}</text>
+                <text class="adm-plain-label">答错</text>
+              </view>
+            </view>
+
+            <view class="stat-track">
+              <view class="stat-track-fill" :style="{ width: `${accuracy}%` }" />
+            </view>
+            <view class="adm-result">
+              <text>正确率 {{ percent(detail.stats.accuracy) }}</text>
+              <text>涉及 {{ detail.stats.users }} 名用户</text>
+            </view>
+          </admin-section>
+        </view>
+
+        <!-- 作答记录 -->
+        <admin-section title="作答记录" :count="page.total">
+          <view class="adm-filters">
+            <view class="adm-chip" :class="{ 'is-active': filter === '' }" @tap="setFilter('')">全部</view>
+            <view class="adm-chip is-ok" :class="{ 'is-active': filter === '1' }" @tap="setFilter('1')">答对</view>
+            <view class="adm-chip is-bad" :class="{ 'is-active': filter === '0' }" @tap="setFilter('0')">答错</view>
+          </view>
+
+          <view v-if="hasFilters" class="adm-active-bar">
+            <text>已筛选：{{ filter === '1' ? '仅答对' : '仅答错' }}</text>
+            <text class="adm-active-clear" @tap="clearFilter">清除筛选</text>
+          </view>
+
+          <admin-state v-if="listLoading && !page.items.length" state="loading" :rows="3" />
+          <admin-state
+            v-else-if="listError"
+            state="error"
+            title="作答记录加载失败"
+            desc="网络或服务异常，重试即可恢复"
+            action-text="重试"
+            @action="loadAnswers"
+          />
+          <admin-state
+            v-else-if="!page.items.length"
+            state="empty"
+            :title="hasFilters ? '没有符合条件的作答' : '暂无作答记录'"
+            :desc="hasFilters ? '可以切换筛选条件查看全部' : '还没有人作答过这道题'"
+            :action-text="hasFilters ? '清除筛选' : ''"
+            @action="clearFilter"
+          />
+
+          <view v-else class="adm-rows">
+            <view v-for="row in page.items" :key="row.id" class="adm-row">
+              <view class="adm-row-main">
+                <view class="adm-row-title">
+                  <text class="adm-row-title-text">{{ row.nickname }}</text>
+                  <admin-tag :text="row.is_correct ? '答对' : '答错'" :tone="row.is_correct ? 'success' : 'danger'" />
+                  <text class="adm-row-id">#{{ row.id }}</text>
+                </view>
+                <view class="adm-row-metrics">
+                  <text class="adm-metric">作答 <text class="adm-metric-num">{{ row.user_answer || '未作答' }}</text></text>
+                  <text class="adm-metric">{{ fromNow(row.answered_at) }}</text>
+                </view>
               </view>
             </view>
           </view>
-        </view>
 
-        <admin-pager
-          :page="page.page"
-          :total-pages="totalPages"
-          :loading="listLoading"
-          @prev="prevPage"
-          @next="nextPage"
-        />
-      </admin-section>
+          <admin-pager
+            :page="page.page"
+            :total-pages="totalPages"
+            :loading="listLoading"
+            @prev="prevPage"
+            @next="nextPage"
+          />
+        </admin-section>
+      </view>
     </template>
   </admin-shell>
 </template>

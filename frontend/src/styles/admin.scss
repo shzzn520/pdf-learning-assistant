@@ -1124,10 +1124,31 @@ $border-light: #f0f1f2;
   gap: $sp-3;
 }
 
-/* H5 宽屏：放宽后台应用列 + 左右分栏（小程序端不产生这些规则） */
+/* ---------- 详情页双栏容器 ----------
+   窄屏 / 小程序：单列纵向排列，DOM 顺序即原有阅读顺序；
+   H5 宽屏（见下方媒体查询）：左侧主内容 + 右侧 360px 辅助栏（归属 / 统计 / 权限）。
+   `.adm-detail-side` 在 DOM 中仍位于原来的位置，因此两端区块顺序一致。 */
+.adm-detail {
+  display: flex;
+  flex-direction: column;
+  gap: $sp-3;
+  width: 100%;
+  min-width: 0;
+}
+.adm-detail-side {
+  display: flex;
+  flex-direction: column;
+  gap: $sp-3;
+  min-width: 0;
+}
+
+/* H5 宽屏：后台全部页面共用同一固定宽度列 + 控制台左右分栏（小程序端不产生这些规则）
+   · 原先只有 pages/admin/global 放宽到 1180px，其余子页仍沿用 480px 的移动端列宽，
+     从全站后台点进题目 / 文档等详情页时整页宽度会突然收窄（1180 → 480）。
+   · 现改为所有 `.page.adm-root` 在宽屏统一固定 1180px，列宽不再随页面跳变。 */
 /* #ifdef H5 */
 @media screen and (min-width: 900px) {
-  uni-page[data-page='pages/admin/global'] .page.adm-root {
+  .page.adm-root {
     max-width: 1180px;
   }
   .adm-console {
@@ -1147,6 +1168,23 @@ $border-light: #f0f1f2;
     flex-wrap: nowrap;
   }
   .adm-domain { width: 100%; }
+
+  /* 详情页双栏：主内容占满左列，辅助信息固定在右侧 360px 列首行 */
+  .adm-detail {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 360px;
+    column-gap: $sp-4;
+    row-gap: $sp-3;
+    align-items: start;
+  }
+  .adm-detail > * {
+    grid-column: 1;
+    min-width: 0;
+  }
+  .adm-detail > .adm-detail-side {
+    grid-column: 2;
+    grid-row: 1;
+  }
 }
 /* #endif */
 

@@ -13,7 +13,7 @@ from datetime import timedelta
 
 from flask import current_app
 
-from ..clock import local_day_bounds, local_today
+from ..clock import iso_or_date, local_day_bounds, local_today
 from ..errors import BizError, ErrorCode
 from ..extensions import db
 from ..models import (
@@ -48,7 +48,8 @@ from ..models import (
 
 
 def _iso(value):
-    return value.isoformat() if value else None
+    """datetime 输出带 Z 的 UTC 时间戳；date 保持 YYYY-MM-DD（打卡日等纯日期字段）。"""
+    return iso_or_date(value) if value else None
 
 
 def _bool_arg(value: str) -> str:

@@ -202,3 +202,27 @@ def test_repeat_answer_advances_review_only_once(client, frozen_day):
     assert task.review_count == 1
     # 三条答题记录都保留，用于统计与错题历史
     assert db.session.execute(db.select(db.func.count(AnswerRecord.id))).scalar_one() == 3
+
+
+def test_utc_iso_handles_naive_and_aware():
+    """序列化统一输出带 Z 的 UTC；带偏移的输入先换算为 UTC，None 原样返回。"""
+    from datetime import timezone
+
+    from app.clock import iso_or_date, utc_iso
+
+    assert utc_iso(datetime(2026, 12, 16, 8, 14, 11)) == "2026-12-16T08:14:11Z"
+    aware = datetime(2026, 12, 16, 16, 14, 11, tzinfo=timezone(timedelta(hours=8)))
+    assert utc_iso(aware) == "2026-12-16T08:14:11Z"
+    assert utc_iso(None) is None
+    # 纯日期字段不受影响，仍为 YYYY-MM-DD
+    assert iso_or_date(date(2026, 12, 16)) == "2026-12-16"
+
+
+def test_api_timestamps_carry_utc_designator(client):
+    """接口返回的时间戳带 UTC 标识 Z，调用方无需猜测时区。"""
+    headers, _ = _login(client)
+    body = client.get("/api/v1/auth/me", headers=headers).get_json()
+    created_at = body["data"]["user"]["created_at"]
+    assert created_at.endswith("Z")
+    parsed = datetime.fromisoformat(created_at.replace("Z", "+00:00"))
+    assert parsed.utcoffset() == timedelta(0)

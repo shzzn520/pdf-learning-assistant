@@ -4,6 +4,7 @@ from datetime import timedelta
 
 import pytest
 
+from app.clock import utc_iso
 from app.errors import ErrorCode
 from app.extensions import db
 from app.models import Document, KnowledgePoint, Question, ReviewTask, User, utcnow
@@ -331,7 +332,8 @@ def test_ac08_complete_task_updates_next_due(client, auth):
                        json={"result": "know"}, headers=auth).get_json()
     assert body["code"] == 0
     assert body["data"]["interval_days"] >= 1
-    assert body["data"]["next_due_at"] > utcnow().isoformat()
+    assert body["data"]["next_due_at"].endswith("Z")
+    assert body["data"]["next_due_at"] > utc_iso(utcnow())
 
 
 # ---------------------------- AC-09 删除文档 ---------------------------- #

@@ -3,7 +3,7 @@
 from datetime import date, timedelta
 from typing import List, Optional
 
-from ..clock import LOCAL_OFFSET, local_day_bounds, local_today
+from ..clock import LOCAL_OFFSET, local_day_bounds, local_today, utc_iso
 from ..extensions import db
 from ..models import (
     AnswerRecord, Checkin, Course, Document, Favorite, FocusSession,
@@ -164,7 +164,7 @@ def answer_details(user_id: int, day: Optional[str] = None) -> dict:
     items = [
         {
             "id": int(row.id),
-            "answered_at": row.answered_at.isoformat() if row.answered_at else None,
+            "answered_at": utc_iso(row.answered_at),
             "is_correct": bool(row.is_correct),
             "user_answer": row.user_answer,
             "question_text": row.question_text,

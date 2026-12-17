@@ -43,10 +43,32 @@ async function doUpload(filePath: string, nativeFile?: File): Promise<void> {
     user.setAvatar(result.avatar_url)
     uni.showToast({ title: '头像已更新', icon: 'success' })
   } catch (e) {
-    /* 请求层已统一提示；这里不重复弹窗 */
+    /* 上传走的是 upload() 而非 request()，请求层不会自动弹提示，这里必须把失败原因告诉用户 */
+    const message = (e && (e as Error).message) || '头像上传失败，请重试'
+    uni.showToast({ title: message, icon: 'none', duration: 2500 })
   } finally {
     uploading.value = false
   }
+}
+
+/**
+ * 小程序端上传前先压缩：真机/开发者工具的 chooseImage 的 compressed 选项并不可靠，
+ * 原图（尤其照片、截图）经常超过 2MB 被后端 413 拒绝；压缩失败则回退原图。
+ */
+function compressBeforeUpload(path: string): Promise<string> {
+  return new Promise((resolve) => {
+    // #ifndef H5
+    uni.compressImage({
+      src: path,
+      quality: 80,
+      success: (res) => resolve(res.tempFilePath || path),
+      fail: () => resolve(path)
+    })
+    // #endif
+    // #ifdef H5
+    resolve(path)
+    // #endif
+  })
 }
 
 function chooseAvatar(): void {
@@ -68,7 +90,8 @@ function chooseAvatar(): void {
     sourceType: ['album', 'camera'],
     success: (res) => {
       const path = res.tempFilePaths && res.tempFilePaths[0]
-      if (path) void doUpload(path)
+      if (!path) return
+      void compressBeforeUpload(path).then((ready) => doUpload(ready))
     }
   })
   // #endif
@@ -128,7 +151,7 @@ async function changePassword(): Promise<void> {
         <view v-else class="avatar-preview avatar-fallback">{{ user.initial }}</view>
         <view class="avatar-meta">
           <view class="avatar-name">{{ user.nickname || '同学' }}</view>
-          <view class="avatar-sub">支持 JPG / PNG / GIF / WebP，最大 2MB</view>
+          <view class="avatar-sub">支持 JPG / PNG / GIF / WebP，最大 5MB</view>
         </view>
         <view class="btn btn-outline btn-sm" @tap="chooseAvatar">{{ uploading ? '上传中…' : '更换头像' }}</view>
       </view>

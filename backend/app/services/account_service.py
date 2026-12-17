@@ -15,7 +15,7 @@ from ..extensions import db
 from ..models import User
 from ..security import hash_password, verify_password
 
-MAX_AVATAR_BYTES = 2 * 1024 * 1024  # 头像限制 2MB，远小于文档的 20MB
+MAX_AVATAR_BYTES = 5 * 1024 * 1024  # 头像限制 5MB：开发者工具不会压缩原图，2MB 上限容易误拒
 _SAFE_NAME = re.compile(r"^\d+\.[a-z0-9]+$")
 
 # 魔数白名单：不依赖 Pillow，仅按文件头识别，避免把任意文件伪装成图片
@@ -81,7 +81,7 @@ def save_avatar(user_id: int, filename: str, stream) -> dict:
     uid = int(user_id)
     data = stream.read(MAX_AVATAR_BYTES + 1)
     if len(data) > MAX_AVATAR_BYTES:
-        raise BizError(ErrorCode.FILE_TOO_LARGE, "头像不能超过 2MB", 413)
+        raise BizError(ErrorCode.FILE_TOO_LARGE, "头像不能超过 5MB", 413)
 
     # 原文件名只用于日志语义，落盘名完全由 user_id 生成，杜绝路径穿越
     extension = None

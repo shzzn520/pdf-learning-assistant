@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 
 from flask import current_app
 
-from ..clock import local_day_bounds, local_today
+from ..clock import local_day_bounds, local_today, utc_iso
 from ..errors import BizError, ErrorCode
 from ..extensions import db
 from ..models import NotifySubscription, ReviewTask, utcnow
@@ -66,7 +66,7 @@ def status(user_id: int) -> dict:
         "tmpl_id": tmpl,
         "quota": sub.quota if sub else 0,
         "enabled": bool(sub and sub.quota > 0),
-        "last_sent_at": sub.last_sent_at.isoformat() if sub and sub.last_sent_at else None,
+        "last_sent_at": utc_iso(sub.last_sent_at) if sub and sub.last_sent_at else None,
         "pending_review": total,
         "pending_overdue": overdue,
     }

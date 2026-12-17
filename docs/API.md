@@ -38,7 +38,7 @@
 | 1500 | 500 | 未预期异常（不泄露堆栈） |
 
 ### 两条必须知道的约定
-1. **时间统一为 UTC**，`isoformat()` 输出不带 `Z` 后缀（如 `2026-11-27T05:06:50.03`）。前端展示前需自行补 `Z` 再本地化，否则东八区会偏 8 小时。
+1. **时间统一为 UTC，接口输出带时区标识 `Z` 的 ISO 8601 字符串**（如 `2026-12-16T08:14:11Z`；由 `clock.utc_iso()` 统一序列化）。数据库仍按 naive UTC 存储（MySQL DATETIME 不带时区），纯日期字段（如 `checkin_date`、`date`、`dates`）保持 `YYYY-MM-DD` 不带 `Z`。前端 `parseUTC` 对带 `Z` 与历史不带 `Z` 的字符串都兼容。
 2. **答案永不下发**：`GET /questions/{id}` 与生成接口的响应都**不含** `answer_text`/`explanation`，只有 `POST .../answer` 才返回，防止练习页直接读到正确选项。
 
 ---
@@ -597,4 +597,4 @@ python tools/e2e_smoke.py           # 设 E2E_IMAGE=1 时额外覆盖图片识�
 - 后端单测：`python -m pytest -q` → **144 passed**（其中订阅消息全链路 mock 单测 12 项）。
 - 真实 HTTP e2e：`python tools/e2e_smoke.py` → **62 项**基础检查全过；开启 `E2E_IMAGE=1` → **80 项**全过。
 - 前端：`npm run type-check` 无错误；`npm run build:mp-weixin` 构建通过。
-- 时间约定：所有时间戳仍为**不带时区的 UTC**（见「〇、通用约定」第 1 条），前端展示前补 `Z` 本地化。
+- 时间约定：所有时间戳为**带 `Z` 的 UTC ISO 8601 字符串**（见「〇、通用约定」第 1 条）；纯日期字段仍为 `YYYY-MM-DD`。前端展示前用 `parseUTC` 本地化。

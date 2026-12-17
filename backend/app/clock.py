@@ -40,3 +40,25 @@ def to_local(utc_value: datetime | None) -> datetime | None:
     if utc_value is None:
         return None
     return utc_value + LOCAL_OFFSET
+
+
+def utc_iso(value: datetime | None) -> str | None:
+    """把库里的 naive UTC 时间序列化为带时区标识的 ISO 8601 字符串（如 ...T08:14:11Z）。
+
+    MySQL DATETIME 本身不保存时区，库里继续统一存 naive UTC；
+    接口层输出统一补上 UTC 标识（Z），前端与第三方调用方不需要再猜时区或手工加减 8 小时。
+    已带时区的 datetime 会先换算成 UTC，避免出现 +08:00 混入。
+    """
+    if value is None:
+        return None
+    aware = value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+    return aware.isoformat().replace("+00:00", "Z")
+
+
+def iso_or_date(value):
+    """通用序列化：datetime 带 Z 的 UTC 时间戳；date 保持 YYYY-MM-DD；None 原样返回。"""
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return utc_iso(value)
+    return value.isoformat()

@@ -3,7 +3,7 @@
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional
 
-from ..clock import local_day_bounds, local_today
+from ..clock import local_day_bounds, local_today, utc_iso
 from ..errors import BizError, ErrorCode
 from ..extensions import db
 from ..models import AnswerRecord, Document, KnowledgePoint, Question, ReviewTask, utcnow
@@ -143,7 +143,7 @@ def complete_task(task_id: int, user_id: int, result: str = "know") -> dict:
     return {
         "task_id": task.id,
         "status": task.status,
-        "next_due_at": next_due.isoformat(),
+        "next_due_at": utc_iso(next_due),
         "interval_days": days,
         "points_earned": int(points["amount"]),
         "points_total": int(points["points_total"]),
@@ -207,7 +207,7 @@ def list_mistakes(
                 "source_type": source_type,
                 "source": source,
                 "wrong_count": 1,
-                "last_answered_at": record.answered_at.isoformat(),
+                "last_answered_at": utc_iso(record.answered_at),
             }
         else:
             item["wrong_count"] += 1

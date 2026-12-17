@@ -106,90 +106,94 @@ onLoad((options: Record<string, string>) => {
     />
 
     <template v-else-if="detail">
-      <!-- 基本信息 -->
-      <admin-section title="基本信息">
-        <view class="adm-hero-title">{{ detail.filename }}</view>
-        <view class="adm-tags" style="margin-top: 16rpx">
-          <admin-tag :text="docStatusMeta(detail.status).text" :tone="docStatusMeta(detail.status).tone" />
-          <admin-tag :text="fileFormatMeta(detail.file_format).text" tone="neutral" />
-          <admin-tag v-if="detail.deleted" text="已删除" tone="danger" />
-        </view>
+      <view class="adm-detail">
+        <!-- 基本信息 -->
+        <admin-section title="基本信息">
+          <view class="adm-hero-title">{{ detail.filename }}</view>
+          <view class="adm-tags" style="margin-top: 16rpx">
+            <admin-tag :text="docStatusMeta(detail.status).text" :tone="docStatusMeta(detail.status).tone" />
+            <admin-tag :text="fileFormatMeta(detail.file_format).text" tone="neutral" />
+            <admin-tag v-if="detail.deleted" text="已删除" tone="danger" />
+          </view>
 
-        <view v-if="detail.error_message" class="adm-note is-error">
-          解析失败：{{ detail.error_message }}
-        </view>
+          <view v-if="detail.error_message" class="adm-note is-error">
+            解析失败：{{ detail.error_message }}
+          </view>
 
-        <view class="adm-meta">
-          <view class="adm-meta-row">
-            <text class="adm-meta-k">所属用户</text>
-            <text class="adm-meta-v">{{ detail.owner }}</text>
+          <view class="adm-meta">
+            <view class="adm-meta-row">
+              <text class="adm-meta-k">所属用户</text>
+              <text class="adm-meta-v">{{ detail.owner }}</text>
+            </view>
+            <view class="adm-meta-row">
+              <text class="adm-meta-k">所属课程</text>
+              <text class="adm-meta-v">{{ detail.course_name }}</text>
+            </view>
+            <view class="adm-meta-row">
+              <text class="adm-meta-k">篇幅 / 大小</text>
+              <text class="adm-meta-v">
+                {{ detail.page_count ? pageRange(1, detail.page_count, unitOfFormat(detail.file_format)) : '—' }} · {{ fileSize(detail.file_size) }}
+              </text>
+            </view>
+            <view class="adm-meta-row">
+              <text class="adm-meta-k">上传时间</text>
+              <text class="adm-meta-v">{{ fromNow(detail.created_at) || '—' }}</text>
+            </view>
           </view>
-          <view class="adm-meta-row">
-            <text class="adm-meta-k">所属课程</text>
-            <text class="adm-meta-v">{{ detail.course_name }}</text>
-          </view>
-          <view class="adm-meta-row">
-            <text class="adm-meta-k">篇幅 / 大小</text>
-            <text class="adm-meta-v">
-              {{ detail.page_count ? pageRange(1, detail.page_count, unitOfFormat(detail.file_format)) : '—' }} · {{ fileSize(detail.file_size) }}
-            </text>
-          </view>
-          <view class="adm-meta-row">
-            <text class="adm-meta-k">上传时间</text>
-            <text class="adm-meta-v">{{ fromNow(detail.created_at) || '—' }}</text>
-          </view>
-        </view>
 
-        <view v-if="detail.summary" class="adm-note">{{ detail.summary }}</view>
-      </admin-section>
+          <view v-if="detail.summary" class="adm-note">{{ detail.summary }}</view>
+        </admin-section>
 
-      <!-- 内容统计 -->
-      <admin-section title="内容统计" sub="由本文档解析产出">
-        <view class="adm-plain-grid">
-          <view class="adm-plain">
-            <text class="adm-plain-num">{{ formatCount(detail.knowledge_points.length) }}</text>
-            <text class="adm-plain-label">知识点</text>
-          </view>
-          <view class="adm-plain">
-            <text class="adm-plain-num">{{ formatCount(detail.question_total) }}</text>
-            <text class="adm-plain-label">题目</text>
-          </view>
-          <view class="adm-plain">
-            <text class="adm-plain-num">{{ formatCount(detail.answer_total) }}</text>
-            <text class="adm-plain-label">答题记录</text>
-          </view>
-        </view>
-      </admin-section>
-
-      <!-- 图片类文档：直接展示缩略图，可点击查看大图 -->
-      <admin-section v-if="imageSrc" title="原图预览" sub="点击可查看大图">
-        <image class="adm-preview" :src="imageSrc" mode="widthFix" @tap="openImage" />
-      </admin-section>
-
-      <!-- 知识点清单 -->
-      <admin-section title="知识点" :count="detail.knowledge_points.length" sub="按来源位置排序">
-        <admin-state
-          v-if="!detail.knowledge_points.length"
-          state="empty"
-          title="暂无知识点"
-          desc="该文档尚未解析出知识点，或解析失败"
-        />
-        <view v-else class="adm-rows">
-          <view v-for="kp in detail.knowledge_points" :key="kp.id" class="adm-row">
-            <view class="adm-row-main">
-              <view class="adm-row-title">
-                <text class="adm-row-title-text">{{ kp.title }}</text>
-                <text class="adm-row-id">#{{ kp.id }}</text>
+        <view class="adm-detail-side">
+          <!-- 内容统计 -->
+          <admin-section title="内容统计" sub="由本文档解析产出">
+            <view class="adm-plain-grid">
+              <view class="adm-plain">
+                <text class="adm-plain-num">{{ formatCount(detail.knowledge_points.length) }}</text>
+                <text class="adm-plain-label">知识点</text>
               </view>
-              <view class="adm-row-metrics">
-                <text class="adm-metric">{{ pageRange(kp.page_start, kp.page_end, unitOfFormat(detail.file_format)) || '—' }}</text>
-                <text class="adm-metric"><text class="adm-metric-num">{{ kp.questions }}</text>题</text>
-                <text class="adm-metric"><text class="adm-metric-num">{{ kp.answers }}</text>作答</text>
+              <view class="adm-plain">
+                <text class="adm-plain-num">{{ formatCount(detail.question_total) }}</text>
+                <text class="adm-plain-label">题目</text>
+              </view>
+              <view class="adm-plain">
+                <text class="adm-plain-num">{{ formatCount(detail.answer_total) }}</text>
+                <text class="adm-plain-label">答题记录</text>
+              </view>
+            </view>
+          </admin-section>
+        </view>
+
+        <!-- 图片类文档：直接展示缩略图，可点击查看大图 -->
+        <admin-section v-if="imageSrc" title="原图预览" sub="点击可查看大图">
+          <image class="adm-preview" :src="imageSrc" mode="widthFix" @tap="openImage" />
+        </admin-section>
+
+        <!-- 知识点清单 -->
+        <admin-section title="知识点" :count="detail.knowledge_points.length" sub="按来源位置排序">
+          <admin-state
+            v-if="!detail.knowledge_points.length"
+            state="empty"
+            title="暂无知识点"
+            desc="该文档尚未解析出知识点，或解析失败"
+          />
+          <view v-else class="adm-rows">
+            <view v-for="kp in detail.knowledge_points" :key="kp.id" class="adm-row">
+              <view class="adm-row-main">
+                <view class="adm-row-title">
+                  <text class="adm-row-title-text">{{ kp.title }}</text>
+                  <text class="adm-row-id">#{{ kp.id }}</text>
+                </view>
+                <view class="adm-row-metrics">
+                  <text class="adm-metric">{{ pageRange(kp.page_start, kp.page_end, unitOfFormat(detail.file_format)) || '—' }}</text>
+                  <text class="adm-metric"><text class="adm-metric-num">{{ kp.questions }}</text>题</text>
+                  <text class="adm-metric"><text class="adm-metric-num">{{ kp.answers }}</text>作答</text>
+                </view>
               </view>
             </view>
           </view>
-        </view>
-      </admin-section>
+        </admin-section>
+      </view>
     </template>
   </admin-shell>
 </template>

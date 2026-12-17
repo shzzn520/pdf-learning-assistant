@@ -157,128 +157,132 @@ onLoad((options: Record<string, string>) => {
     />
 
     <template v-else-if="detail">
-      <!-- 基本信息 -->
-      <admin-section title="基本信息">
-        <view class="adm-hero-title">{{ detail.title }}</view>
-        <view v-if="detail.section_title" class="adm-tags" style="margin-top: 16rpx">
-          <admin-tag :text="detail.section_title" tone="neutral" />
-        </view>
+      <view class="adm-detail">
+        <!-- 基本信息 -->
+        <admin-section title="基本信息">
+          <view class="adm-hero-title">{{ detail.title }}</view>
+          <view v-if="detail.section_title" class="adm-tags" style="margin-top: 16rpx">
+            <admin-tag :text="detail.section_title" tone="neutral" />
+          </view>
 
-        <view class="adm-meta">
-          <view class="adm-meta-row">
-            <text class="adm-meta-k">所属用户</text>
-            <text class="adm-meta-v">{{ detail.owner }}</text>
-          </view>
-          <view class="adm-meta-row">
-            <text class="adm-meta-k">课程 / 文档</text>
-            <text class="adm-meta-v">{{ detail.course.name }} / {{ detail.document.filename }}</text>
-          </view>
-          <view class="adm-meta-row">
-            <text class="adm-meta-k">来源位置</text>
-            <text class="adm-meta-v">{{ location }}</text>
-          </view>
-          <view class="adm-meta-row">
-            <text class="adm-meta-k">生成时间</text>
-            <text class="adm-meta-v">{{ fromNow(detail.created_at) || '—' }}</text>
-          </view>
-        </view>
-      </admin-section>
-
-      <!-- 正文内容 -->
-      <admin-section title="知识点内容" sub="解析自原文档">
-        <view v-if="detail.summary" class="adm-note">{{ detail.summary }}</view>
-        <view v-if="detail.content" class="kp-content">{{ detail.content }}</view>
-        <view v-if="detail.content_truncated" class="kp-truncated">
-          正文较长，仅展示前 8000 字；完整内容请查看原文档
-        </view>
-        <admin-state
-          v-if="!detail.content && !detail.summary"
-          state="empty"
-          title="暂无正文"
-          desc="该知识点没有保存正文内容"
-        />
-      </admin-section>
-
-      <!-- 学习统计 -->
-      <admin-section title="学习统计" sub="该知识点全部用户汇总">
-        <view class="adm-plain-grid">
-          <view class="adm-plain">
-            <text class="adm-plain-num">{{ formatCount(detail.stats.questions) }}</text>
-            <text class="adm-plain-label">题目</text>
-          </view>
-          <view class="adm-plain">
-            <text class="adm-plain-num">{{ formatCount(detail.stats.answers) }}</text>
-            <text class="adm-plain-label">作答次数</text>
-          </view>
-          <view class="adm-plain">
-            <text class="adm-plain-num t-success">{{ formatCount(detail.stats.correct) }}</text>
-            <text class="adm-plain-label">答对</text>
-          </view>
-          <view class="adm-plain">
-            <text class="adm-plain-num t-danger">{{ formatCount(detail.stats.wrong) }}</text>
-            <text class="adm-plain-label">答错</text>
-          </view>
-          <view class="adm-plain">
-            <text class="adm-plain-num">{{ formatCount(detail.stats.favorites) }}</text>
-            <text class="adm-plain-label">收藏</text>
-          </view>
-          <view class="adm-plain">
-            <text class="adm-plain-num">{{ formatCount(detail.stats.flashcards) }}</text>
-            <text class="adm-plain-label">记忆卡片</text>
-          </view>
-        </view>
-
-        <view class="stat-track">
-          <view class="stat-track-fill" :style="{ width: `${accuracy}%` }" />
-        </view>
-        <view class="adm-result">
-          <text>正确率 {{ percent(detail.stats.accuracy) }}</text>
-          <text>涉及 {{ detail.stats.users }} 名用户 · 复习任务 {{ detail.stats.review_tasks }} · 辅导会话 {{ detail.stats.tutor_sessions }}</text>
-        </view>
-      </admin-section>
-
-      <!-- 旗下题目 -->
-      <admin-section title="题目" :count="detail.questions.length" sub="点击查看题目详情">
-        <admin-state
-          v-if="!detail.questions.length"
-          state="empty"
-          title="暂无题目"
-          desc="该知识点下还没有生成或关联题目"
-        />
-        <view v-else class="adm-rows">
-          <view
-            v-for="q in visibleQuestions"
-            :key="q.id"
-            class="adm-row is-tappable"
-            @tap="openQuestion(q.id)"
-          >
-            <view class="adm-row-main">
-              <view class="adm-row-title">
-                <text class="adm-row-title-text">{{ q.question_text }}</text>
-                <text class="adm-row-id">#{{ q.id }}</text>
-              </view>
-              <view class="adm-tags">
-                <admin-tag :text="typeText(q.question_type)" tone="primary" />
-                <admin-tag :text="difficultyMeta(q.difficulty).text" :tone="difficultyMeta(q.difficulty).tone" />
-                <admin-tag :text="sourceMeta(q.source_type).text" :tone="sourceMeta(q.source_type).tone" />
-              </view>
-              <view class="adm-row-metrics">
-                <text class="adm-metric"><text class="adm-metric-num">{{ q.answers }}</text>作答</text>
-                <text class="adm-metric"><text class="adm-metric-num">{{ q.correct }}</text>答对</text>
-              </view>
+          <view class="adm-meta">
+            <view class="adm-meta-row">
+              <text class="adm-meta-k">所属用户</text>
+              <text class="adm-meta-v">{{ detail.owner }}</text>
             </view>
-            <view class="adm-row-side">
-              <wd-icon class="adm-chev" name="arrow-right" size="28rpx" />
+            <view class="adm-meta-row">
+              <text class="adm-meta-k">课程 / 文档</text>
+              <text class="adm-meta-v">{{ detail.course.name }} / {{ detail.document.filename }}</text>
+            </view>
+            <view class="adm-meta-row">
+              <text class="adm-meta-k">来源位置</text>
+              <text class="adm-meta-v">{{ location }}</text>
+            </view>
+            <view class="adm-meta-row">
+              <text class="adm-meta-k">生成时间</text>
+              <text class="adm-meta-v">{{ fromNow(detail.created_at) || '—' }}</text>
             </view>
           </view>
+        </admin-section>
+
+        <!-- 正文内容 -->
+        <admin-section title="知识点内容" sub="解析自原文档">
+          <view v-if="detail.summary" class="adm-note">{{ detail.summary }}</view>
+          <view v-if="detail.content" class="kp-content">{{ detail.content }}</view>
+          <view v-if="detail.content_truncated" class="kp-truncated">
+            正文较长，仅展示前 8000 字；完整内容请查看原文档
+          </view>
+          <admin-state
+            v-if="!detail.content && !detail.summary"
+            state="empty"
+            title="暂无正文"
+            desc="该知识点没有保存正文内容"
+          />
+        </admin-section>
+
+        <view class="adm-detail-side">
+          <!-- 学习统计 -->
+          <admin-section title="学习统计" sub="该知识点全部用户汇总">
+            <view class="adm-plain-grid">
+              <view class="adm-plain">
+                <text class="adm-plain-num">{{ formatCount(detail.stats.questions) }}</text>
+                <text class="adm-plain-label">题目</text>
+              </view>
+              <view class="adm-plain">
+                <text class="adm-plain-num">{{ formatCount(detail.stats.answers) }}</text>
+                <text class="adm-plain-label">作答次数</text>
+              </view>
+              <view class="adm-plain">
+                <text class="adm-plain-num t-success">{{ formatCount(detail.stats.correct) }}</text>
+                <text class="adm-plain-label">答对</text>
+              </view>
+              <view class="adm-plain">
+                <text class="adm-plain-num t-danger">{{ formatCount(detail.stats.wrong) }}</text>
+                <text class="adm-plain-label">答错</text>
+              </view>
+              <view class="adm-plain">
+                <text class="adm-plain-num">{{ formatCount(detail.stats.favorites) }}</text>
+                <text class="adm-plain-label">收藏</text>
+              </view>
+              <view class="adm-plain">
+                <text class="adm-plain-num">{{ formatCount(detail.stats.flashcards) }}</text>
+                <text class="adm-plain-label">记忆卡片</text>
+              </view>
+            </view>
+
+            <view class="stat-track">
+              <view class="stat-track-fill" :style="{ width: `${accuracy}%` }" />
+            </view>
+            <view class="adm-result">
+              <text>正确率 {{ percent(detail.stats.accuracy) }}</text>
+              <text>涉及 {{ detail.stats.users }} 名用户 · 复习任务 {{ detail.stats.review_tasks }} · 辅导会话 {{ detail.stats.tutor_sessions }}</text>
+            </view>
+          </admin-section>
         </view>
 
-        <!-- 题目很多时默认只展示前 10 条，可一键展开 -->
-        <view v-if="detail.questions.length > QUESTION_PREVIEW" class="kp-more" @tap="showAllQuestions = !showAllQuestions">
-          <text v-if="!showAllQuestions">展开其余 {{ hiddenQuestionCount }} 题</text>
-          <text v-else>收起，仅看前 {{ QUESTION_PREVIEW }} 题</text>
-        </view>
-      </admin-section>
+        <!-- 旗下题目 -->
+        <admin-section title="题目" :count="detail.questions.length" sub="点击查看题目详情">
+          <admin-state
+            v-if="!detail.questions.length"
+            state="empty"
+            title="暂无题目"
+            desc="该知识点下还没有生成或关联题目"
+          />
+          <view v-else class="adm-rows">
+            <view
+              v-for="q in visibleQuestions"
+              :key="q.id"
+              class="adm-row is-tappable"
+              @tap="openQuestion(q.id)"
+            >
+              <view class="adm-row-main">
+                <view class="adm-row-title">
+                  <text class="adm-row-title-text">{{ q.question_text }}</text>
+                  <text class="adm-row-id">#{{ q.id }}</text>
+                </view>
+                <view class="adm-tags">
+                  <admin-tag :text="typeText(q.question_type)" tone="primary" />
+                  <admin-tag :text="difficultyMeta(q.difficulty).text" :tone="difficultyMeta(q.difficulty).tone" />
+                  <admin-tag :text="sourceMeta(q.source_type).text" :tone="sourceMeta(q.source_type).tone" />
+                </view>
+                <view class="adm-row-metrics">
+                  <text class="adm-metric"><text class="adm-metric-num">{{ q.answers }}</text>作答</text>
+                  <text class="adm-metric"><text class="adm-metric-num">{{ q.correct }}</text>答对</text>
+                </view>
+              </view>
+              <view class="adm-row-side">
+                <wd-icon class="adm-chev" name="arrow-right" size="28rpx" />
+              </view>
+            </view>
+          </view>
+
+          <!-- 题目很多时默认只展示前 10 条，可一键展开 -->
+          <view v-if="detail.questions.length > QUESTION_PREVIEW" class="kp-more" @tap="showAllQuestions = !showAllQuestions">
+            <text v-if="!showAllQuestions">展开其余 {{ hiddenQuestionCount }} 题</text>
+            <text v-else>收起，仅看前 {{ QUESTION_PREVIEW }} 题</text>
+          </view>
+        </admin-section>
+      </view>
     </template>
 
     <!-- 删除确认：列出级联影响，避免误删 -->

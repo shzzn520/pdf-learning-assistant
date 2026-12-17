@@ -136,91 +136,95 @@ onLoad((options: Record<string, string>) => {
     />
 
     <template v-else-if="detail">
-      <!-- 基本信息 -->
-      <admin-section title="基本信息">
-        <view class="adm-hero-title">{{ detail.name }}</view>
-        <view v-if="detail.deleted" class="adm-tags" style="margin-top: 16rpx">
-          <admin-tag text="已删除" tone="danger" />
-        </view>
+      <view class="adm-detail">
+        <!-- 基本信息 -->
+        <admin-section title="基本信息">
+          <view class="adm-hero-title">{{ detail.name }}</view>
+          <view v-if="detail.deleted" class="adm-tags" style="margin-top: 16rpx">
+            <admin-tag text="已删除" tone="danger" />
+          </view>
 
-        <view class="adm-meta">
-          <view class="adm-meta-row">
-            <text class="adm-meta-k">所属用户</text>
-            <text class="adm-meta-v">{{ detail.owner }}</text>
-          </view>
-          <view class="adm-meta-row">
-            <text class="adm-meta-k">创建时间</text>
-            <text class="adm-meta-v">{{ fromNow(detail.created_at) || '—' }}</text>
-          </view>
-        </view>
-
-        <view v-if="detail.description" class="adm-note">{{ detail.description }}</view>
-      </admin-section>
-
-      <!-- 内容统计 -->
-      <admin-section title="内容统计" sub="课程下全部文档汇总">
-        <view class="adm-plain-grid">
-          <view class="adm-plain">
-            <text class="adm-plain-num">{{ formatCount(detail.stats.documents) }}</text>
-            <text class="adm-plain-label">文档</text>
-          </view>
-          <view class="adm-plain">
-            <text class="adm-plain-num">{{ formatCount(detail.stats.knowledge_points) }}</text>
-            <text class="adm-plain-label">知识点</text>
-          </view>
-          <view class="adm-plain">
-            <text class="adm-plain-num">{{ formatCount(detail.stats.questions) }}</text>
-            <text class="adm-plain-label">题目</text>
-          </view>
-          <view class="adm-plain">
-            <text class="adm-plain-num">{{ formatCount(detail.stats.answers) }}</text>
-            <text class="adm-plain-label">答题记录</text>
-          </view>
-          <view class="adm-plain">
-            <text class="adm-plain-num">{{ formatCount(detail.stats.mock_exams) }}</text>
-            <text class="adm-plain-label">模拟考</text>
-          </view>
-        </view>
-      </admin-section>
-
-      <!-- 文档清单 -->
-      <admin-section title="文档" :count="detail.documents.length" sub="点击查看文档详情">
-        <admin-state
-          v-if="!detail.documents.length"
-          state="empty"
-          title="暂无文档"
-          desc="该课程下还没有上传任何文档"
-        />
-        <view v-else class="adm-rows">
-          <view
-            v-for="doc in detail.documents"
-            :key="doc.id"
-            class="adm-row is-tappable"
-            @tap="openDocument(doc.id)"
-          >
-            <view class="adm-row-main">
-              <view class="adm-row-title">
-                <text class="adm-row-title-text">{{ doc.filename }}</text>
-                <text class="adm-row-id">#{{ doc.id }}</text>
-              </view>
-              <view class="adm-tags">
-                <admin-tag :text="docStatusMeta(doc.status).text" :tone="docStatusMeta(doc.status).tone" />
-                <admin-tag :text="fileFormatMeta(doc.file_format).text" tone="neutral" />
-                <admin-tag v-if="doc.deleted" text="已删除" tone="danger" />
-              </view>
-              <view class="adm-row-metrics">
-                <text class="adm-metric">{{ doc.page_count || 0 }} {{ unitOfFormat(doc.file_format) }}</text>
-                <text class="adm-metric"><text class="adm-metric-num">{{ doc.knowledge_points }}</text>知识点</text>
-                <text class="adm-metric"><text class="adm-metric-num">{{ doc.questions }}</text>题</text>
-                <text class="adm-metric"><text class="adm-metric-num">{{ doc.answers }}</text>作答</text>
-              </view>
+          <view class="adm-meta">
+            <view class="adm-meta-row">
+              <text class="adm-meta-k">所属用户</text>
+              <text class="adm-meta-v">{{ detail.owner }}</text>
             </view>
-            <view class="adm-row-side">
-              <wd-icon class="adm-chev" name="arrow-right" size="28rpx" />
+            <view class="adm-meta-row">
+              <text class="adm-meta-k">创建时间</text>
+              <text class="adm-meta-v">{{ fromNow(detail.created_at) || '—' }}</text>
             </view>
           </view>
+
+          <view v-if="detail.description" class="adm-note">{{ detail.description }}</view>
+        </admin-section>
+
+        <view class="adm-detail-side">
+          <!-- 内容统计 -->
+          <admin-section title="内容统计" sub="课程下全部文档汇总">
+            <view class="adm-plain-grid">
+              <view class="adm-plain">
+                <text class="adm-plain-num">{{ formatCount(detail.stats.documents) }}</text>
+                <text class="adm-plain-label">文档</text>
+              </view>
+              <view class="adm-plain">
+                <text class="adm-plain-num">{{ formatCount(detail.stats.knowledge_points) }}</text>
+                <text class="adm-plain-label">知识点</text>
+              </view>
+              <view class="adm-plain">
+                <text class="adm-plain-num">{{ formatCount(detail.stats.questions) }}</text>
+                <text class="adm-plain-label">题目</text>
+              </view>
+              <view class="adm-plain">
+                <text class="adm-plain-num">{{ formatCount(detail.stats.answers) }}</text>
+                <text class="adm-plain-label">答题记录</text>
+              </view>
+              <view class="adm-plain">
+                <text class="adm-plain-num">{{ formatCount(detail.stats.mock_exams) }}</text>
+                <text class="adm-plain-label">模拟考</text>
+              </view>
+            </view>
+          </admin-section>
         </view>
-      </admin-section>
+
+        <!-- 文档清单 -->
+        <admin-section title="文档" :count="detail.documents.length" sub="点击查看文档详情">
+          <admin-state
+            v-if="!detail.documents.length"
+            state="empty"
+            title="暂无文档"
+            desc="该课程下还没有上传任何文档"
+          />
+          <view v-else class="adm-rows">
+            <view
+              v-for="doc in detail.documents"
+              :key="doc.id"
+              class="adm-row is-tappable"
+              @tap="openDocument(doc.id)"
+            >
+              <view class="adm-row-main">
+                <view class="adm-row-title">
+                  <text class="adm-row-title-text">{{ doc.filename }}</text>
+                  <text class="adm-row-id">#{{ doc.id }}</text>
+                </view>
+                <view class="adm-tags">
+                  <admin-tag :text="docStatusMeta(doc.status).text" :tone="docStatusMeta(doc.status).tone" />
+                  <admin-tag :text="fileFormatMeta(doc.file_format).text" tone="neutral" />
+                  <admin-tag v-if="doc.deleted" text="已删除" tone="danger" />
+                </view>
+                <view class="adm-row-metrics">
+                  <text class="adm-metric">{{ doc.page_count || 0 }} {{ unitOfFormat(doc.file_format) }}</text>
+                  <text class="adm-metric"><text class="adm-metric-num">{{ doc.knowledge_points }}</text>知识点</text>
+                  <text class="adm-metric"><text class="adm-metric-num">{{ doc.questions }}</text>题</text>
+                  <text class="adm-metric"><text class="adm-metric-num">{{ doc.answers }}</text>作答</text>
+                </view>
+              </view>
+              <view class="adm-row-side">
+                <wd-icon class="adm-chev" name="arrow-right" size="28rpx" />
+              </view>
+            </view>
+          </view>
+        </admin-section>
+      </view>
     </template>
 
     <!-- 删除确认：列出级联影响，避免误删 -->

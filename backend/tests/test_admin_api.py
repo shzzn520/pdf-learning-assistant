@@ -264,8 +264,9 @@ def test_checkin_detail_returns_exact_times(client):
     assert detail["records"], "应返回最近打卡时刻列表"
     first = detail["records"][0]
     assert first["date"] == date.today().isoformat()
-    assert first["checkin_at"] == moment.isoformat()
-    assert detail["today_at"] == moment.isoformat()
+    # 时间戳带 UTC 标识（Z）；纯日期字段（date / checkin_date）仍为 YYYY-MM-DD
+    assert first["checkin_at"] == "2026-12-10T01:05:30Z"
+    assert detail["today_at"] == "2026-12-10T01:05:30Z"
     # 最多返回 10 条，避免详情面板无限增长
     assert len(detail["records"]) <= 10
 

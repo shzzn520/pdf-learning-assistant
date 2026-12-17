@@ -2,6 +2,7 @@
 
 from sqlalchemy import and_
 
+from ..clock import utc_iso
 from ..extensions import db
 from ..models import Course, Document, KnowledgeMastery, KnowledgePoint, utcnow
 
@@ -108,7 +109,7 @@ def recommendations(user_id: int, limit: int = 3, course_id: int = None) -> list
             "last_result": mastery.last_result if mastery else None,
             "last_rating": mastery.last_rating if mastery else None,
             "last_studied_at": (
-                mastery.last_studied_at.isoformat()
+                utc_iso(mastery.last_studied_at)
                 if mastery and mastery.last_studied_at else None
             ),
             "reason": reason,

@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 
+from ..clock import utc_iso
 from ..errors import BizError, ErrorCode
 from ..extensions import db
 from ..models import (
@@ -48,7 +49,7 @@ def _flashcard_dict(card: Flashcard) -> dict:
         "page_start": kp.page_start,
         "page_end": kp.page_end,
         "file_format": kp.document.file_format,
-        "due_at": card.due_at.isoformat(),
+        "due_at": utc_iso(card.due_at),
         "due": card.due_at <= utcnow(),
         "repetitions": card.repetitions,
         "interval_days": card.interval_days,
@@ -321,8 +322,8 @@ def _exam_dict(exam: MockExam) -> dict:
         "course_id": exam.course_id,
         "status": exam.status,
         "duration_minutes": exam.duration_minutes,
-        "started_at": exam.started_at.isoformat(),
-        "finished_at": exam.finished_at.isoformat() if exam.finished_at else None,
+        "started_at": utc_iso(exam.started_at),
+        "finished_at": utc_iso(exam.finished_at),
         "total_count": exam.total_count,
         "correct_count": exam.correct_count if show_answers else None,
         "score": exam.score if show_answers else None,
@@ -451,10 +452,10 @@ def get_tutor_session(session_id: int, user_id: int) -> dict:
         "id": session.id,
         "knowledge_point_id": kp.id,
         "knowledge_title": kp.title,
-        "created_at": session.created_at.isoformat(),
+        "created_at": utc_iso(session.created_at),
         "messages": [
             {"id": message.id, "role": message.role, "content": message.content,
-             "created_at": message.created_at.isoformat()}
+             "created_at": utc_iso(message.created_at)}
             for message in messages
         ],
     }
@@ -493,8 +494,8 @@ def _note_dict(note: DocumentNote) -> dict:
         "page_end": note.page_end,
         "quote": note.quote,
         "content": note.content,
-        "created_at": note.created_at.isoformat(),
-        "updated_at": note.updated_at.isoformat(),
+        "created_at": utc_iso(note.created_at),
+        "updated_at": utc_iso(note.updated_at),
     }
 
 
@@ -570,8 +571,8 @@ def _focus_dict(session: FocusSession) -> dict:
         "duration_seconds": session.duration_seconds,
         "points": session.points,
         "status": session.status,
-        "started_at": session.started_at.isoformat(),
-        "finished_at": session.finished_at.isoformat() if session.finished_at else None,
+        "started_at": utc_iso(session.started_at),
+        "finished_at": utc_iso(session.finished_at),
     }
 
 

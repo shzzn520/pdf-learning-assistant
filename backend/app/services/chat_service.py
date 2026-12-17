@@ -15,6 +15,7 @@
 
 from typing import List, Optional
 
+from ..clock import utc_iso
 from ..errors import BizError, ErrorCode
 from ..extensions import db
 from ..models import ChatConversation, ChatMessage, Friendship, User, utcnow
@@ -90,7 +91,7 @@ def _message_view(msg: ChatMessage, mine: bool) -> dict:
         "content": msg.content,
         "is_mine": bool(mine),
         "is_read": True if not mine else msg.reader_id is None,
-        "created_at": msg.created_at.isoformat() if msg.created_at else None,
+        "created_at": utc_iso(msg.created_at),
     }
 
 
@@ -131,7 +132,7 @@ def list_conversations(user_id: int) -> List[dict]:
                 "avatar_url": peer.avatar_url,
             },
             "last_message": conv.last_message or "",
-            "last_message_at": conv.last_message_at.isoformat() if conv.last_message_at else None,
+            "last_message_at": utc_iso(conv.last_message_at),
             "unread": unread,
         })
     return result

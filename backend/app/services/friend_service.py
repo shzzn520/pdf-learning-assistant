@@ -9,6 +9,7 @@ B 确认（或反向添加视为同意）后双方记录同时置为 accepted，
 from typing import List, Optional
 
 from ..errors import BizError, ErrorCode
+from ..clock import utc_iso
 from ..extensions import db
 from ..models import Checkin, Friendship, User, utcnow
 
@@ -28,7 +29,7 @@ def _friend_view(target: User, added_at=None) -> dict:
         "avatar_url": target.avatar_url,
         "points": int(target.points or 0),
         "study_days": _study_days(target.id),
-        "added_at": added_at.isoformat() if added_at else None,
+        "added_at": utc_iso(added_at),
     }
 
 
@@ -137,7 +138,7 @@ def list_friends(user_id: int) -> List[dict]:
             "avatar_url": target.avatar_url,
             "points": int(target.points or 0),
             "study_days": int(study_days.get(target.id, 0)),
-            "added_at": friendship.created_at.isoformat() if friendship.created_at else None,
+            "added_at": utc_iso(friendship.created_at),
         })
     return result
 
@@ -160,7 +161,7 @@ def list_requests(user_id: int) -> List[dict]:
                 "user_id": target.id,
                 "nickname": target.nickname,
                 "avatar_url": target.avatar_url,
-                "created_at": row.created_at.isoformat() if row.created_at else None,
+                "created_at": utc_iso(row.created_at),
             })
     return result
 

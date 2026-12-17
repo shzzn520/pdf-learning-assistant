@@ -18,7 +18,7 @@ from typing import Dict, List, Optional, Set, Tuple
 from sqlalchemy import cast, func, or_, select, String
 from sqlalchemy.orm import aliased
 
-from ..clock import local_day_bounds, local_today
+from ..clock import iso_or_date, local_day_bounds, local_today
 from ..errors import BizError, ErrorCode
 from ..extensions import db
 from ..models import (
@@ -39,7 +39,8 @@ def key_hint(key: str) -> str:
 
 
 def _iso(value):
-    return value.isoformat() if value else None
+    """datetime 输出带 Z 的 UTC 时间戳；date 保持 YYYY-MM-DD。"""
+    return iso_or_date(value) if value else None
 
 
 def _range_bounds(range_key: str) -> Tuple[Optional[object], Optional[object]]:

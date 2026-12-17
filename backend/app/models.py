@@ -8,6 +8,7 @@
 
 from datetime import datetime, timezone
 
+from .clock import utc_iso
 from .extensions import db
 
 # SQLite 不支持 BIGINT 自增主键，按方言降级为 INTEGER
@@ -52,7 +53,7 @@ class User(TimestampMixin, db.Model):
             "nickname": self.nickname,
             "avatar_url": self.avatar_url,
             "points": int(self.points or 0),
-            "created_at": self.created_at.isoformat() if self.created_at else None,
+            "created_at": utc_iso(self.created_at),
         }
 
 
@@ -76,7 +77,7 @@ class Course(TimestampMixin, db.Model):
             "name": self.name,
             "description": self.description,
             "document_count": document_count,
-            "updated_at": self.updated_at.isoformat() if self.updated_at else None,
+            "updated_at": utc_iso(self.updated_at),
         }
 
 
@@ -122,7 +123,7 @@ class Document(TimestampMixin, db.Model):
             "file_format": self.file_format,
             "summary": self.summary,
             "error_message": self.error_message,
-            "created_at": self.created_at.isoformat() if self.created_at else None,
+            "created_at": utc_iso(self.created_at),
         }
         if with_knowledge:
             data["knowledge_points"] = [kp.to_dict() for kp in self.knowledge_points]
@@ -425,7 +426,7 @@ class ReviewTask(db.Model):
             "page_end": kp.page_end if kp else None,
             # 来源格式：前端据此把「页」显示为「节」（Word/Markdown）
             "file_format": doc.file_format if doc else None,
-            "due_at": self.due_at.isoformat() if self.due_at else None,
+            "due_at": utc_iso(self.due_at),
             "status": self.status,
             "review_count": self.review_count,
             "ease_factor": float(self.ease_factor or 2.5),
@@ -617,8 +618,8 @@ class NotifySubscription(db.Model):
         return {
             "tmpl_id": self.tmpl_id,
             "quota": self.quota,
-            "last_subscribed_at": self.last_subscribed_at.isoformat() if self.last_subscribed_at else None,
-            "last_sent_at": self.last_sent_at.isoformat() if self.last_sent_at else None,
+            "last_subscribed_at": utc_iso(self.last_subscribed_at),
+            "last_sent_at": utc_iso(self.last_sent_at),
         }
 
 
@@ -649,7 +650,7 @@ class PointLedger(db.Model):
             "amount": int(self.amount or 0),
             "reason": self.reason,
             "balance_after": int(self.balance_after or 0),
-            "created_at": self.created_at.isoformat() if self.created_at else None,
+            "created_at": utc_iso(self.created_at),
         }
 
 

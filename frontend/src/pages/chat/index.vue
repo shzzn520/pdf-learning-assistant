@@ -147,9 +147,9 @@ function onInputTap(): void {
 }
 
 /**
- * 消息时间展示：后端返回的是不带时区的 UTC 字符串（如 2026-12-07T06:46:00）。
- * 直接 new Date(iso) 会按本地时间解析，导致东八区整体少 8 小时；
- * 统一走 parseUTC 补 Z 后再用本地 getters 格式化。
+ * 消息时间展示：后端时间戳为带 Z 的 UTC 字符串（如 2026-12-07T06:46:00Z）；
+ * 直接 new Date(iso) 对历史不带时区的字符串会按本地时间解析，导致东八区整体少 8 小时；
+ * 统一走 parseUTC（带 Z 直接解析，缺失时补 Z）后再用本地 getters 格式化。
  */
 function formatTime(iso: string | null): string {
   const d = parseUTC(iso) // 空值/非法值返回 null
